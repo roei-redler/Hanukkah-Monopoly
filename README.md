@@ -6,8 +6,13 @@ Node.js + WebSocket + Three.js + PostgreSQL. האתר פתוח לכולם – ב
 ## פריסה ב-Coolify (שרת לינוקס)
 1. העלו את התיקייה למאגר Git (GitHub/GitLab) שה-Coolify שלכם מחובר אליו.
 2. ב-Coolify: **Project > New Resource > Git Repository**, בחרו את המאגר ואת ה-**Build Pack = Docker Compose** (קובץ: `/docker-compose.yaml`).
-3. בשירות `app` הגדירו **Domain**, לדוגמה `https://monopoly.הדומיין-שלכם.co.il` (רשומת DNS מסוג A אל ה-IP של השרת).
-   Coolify מנפיק HTTPS אוטומטית. אל תפעילו Basic Auth על הדומיין – כך האתר נגיש מכל טלוויזיה/מחשב/טלפון.
+3. ה-proxy בשרת הוא Caddy: ה-app מצטרף לרשת `coolify` (כבר מוגדר ב-compose), ובקובץ `/home/ubuntu/stack/sites/monopoly.caddy` מוסיפים:
+   ```
+   monopoly.{$DOMAIN} {
+     reverse_proxy hanukkah-monopoly:3000
+   }
+   ```
+   ואז טוענים מחדש את Caddy. בלי authelia/Basic Auth – כך האתר נגיש לכולם.
 4. **Deploy.** מסד הנתונים (`db`, Postgres 16) נוצר אוטומטית עם סיסמה פנימית, ללא חשיפה לרשת החיצונית, והטבלאות והשאלות נזרעות בעליית השרת.
 
 משתני סביבה (אופציונלי): `GAME_MINUTES` (ברירת מחדל 30), `PUBLIC_URL` (אם ה-QR צריך להצביע לכתובת אחרת).

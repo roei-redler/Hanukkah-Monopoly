@@ -1,17 +1,23 @@
 # Coolify: Docker Compose build pack. האתר (app) + מסד נתונים (db) ביחד.
-# הדומיין ל-app מוגדר ב-Coolify (SERVICE_FQDN_APP_3000 מקצה/מאפשר דומיין עם HTTPS אוטומטי).
+# בשרת הזה Caddy הוא ה-proxy (לא Traefik של Coolify), לכן ה-app מצטרף לרשת "coolify"
+# ש-Caddy מחובר אליה, ו-Caddy מנתב אליו לפי שם הקונטיינר (hanukkah-monopoly:3000).
+# מסד הנתונים נשאר ברשת הפנימית בלבד – לא חשוף.
 services:
   app:
     build: .
+    container_name: hanukkah-monopoly
     restart: unless-stopped
     environment:
-      - SERVICE_FQDN_APP_3000
       - PORT=3000
       - GAME_MINUTES=${GAME_MINUTES:-30}
+      - PUBLIC_URL=${PUBLIC_URL:-}
       - DATABASE_URL=postgres://monopoly:${SERVICE_PASSWORD_POSTGRES}@db:5432/monopoly
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - default
+      - coolify
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -28,3 +34,6 @@ services:
       retries: 10
 volumes:
   pgdata:
+networks:
+  coolify:
+    external: true
