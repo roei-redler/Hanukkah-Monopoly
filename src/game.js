@@ -493,6 +493,19 @@ class Game {
     });
   }
 
+  // חזרה למסך הראשי (לובי) בכל שלב במשחק: מפסיקים את המשחק, מאפסים התקדמות,
+  // וכל השחקנים שהצטרפו נשארים ברשימה (גם מי שמנותק כרגע), כדי להתחיל מחדש.
+  toLobby() {
+    this.clearAll();
+    if (this.gameId && this.phase !== 'finished' && this.phase !== 'lobby') this.db.abandonGame(this.gameId);
+    this.players.forEach(resetPlayer);
+    this.board = buildBoard(Math.max(2, this.players.filter((p) => p.connected).length));
+    this.phase = 'lobby'; this.q = null; this.dice = null; this.effect = null; this.choice = null;
+    this.winnerId = null; this.gameId = null; this.turn = 0; this.extraTurn = false; this.dir = 1;
+    this.say('חזרנו למסך הראשי – אפשר להתחיל משחק חדש');
+    this.changed();
+  }
+
   restart(byPlayerId) {
     if (byPlayerId && byPlayerId !== this.hostId) return;
     this.clearAll();

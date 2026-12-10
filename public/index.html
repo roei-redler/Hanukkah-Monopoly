@@ -18,6 +18,8 @@
 
 <aside id="players"></aside>
 
+<button id="menuBtn" class="hidden" type="button"><i class="fa-solid fa-house"></i> מסך ראשי <small>(Esc)</small></button>
+
 <div id="diceChip" class="hidden"></div>
 <div id="stepChip" class="hidden"></div>
 
@@ -55,6 +57,15 @@
     <div id="winBoard"></div>
     <button id="againBtn" class="big-btn">משחק חדש</button>
     <p class="hint" id="againHint"></p>
+  </div>
+</section>
+
+<section id="confirmLobby" class="overlay hidden">
+  <div class="win-card">
+    <div class="trophy" style="color:#ff9d00"><i class="fa-solid fa-house"></i></div>
+    <h1 style="font-size:7vh">לחזור למסך הראשי?</h1>
+    <p>המשחק הנוכחי יופסק וההתקדמות תימחק. כל השחקנים שהצטרפו יישארו ברשימה, ואפשר להתחיל משחק חדש.</p>
+    <div class="btn-row"><button id="lobbyYes" class="big-btn" type="button">כן, חזרה למסך הראשי <small>(Enter)</small></button><button id="lobbyNo" class="big-btn alt" type="button">ביטול <small>(Esc)</small></button></div>
   </div>
 </section>
 

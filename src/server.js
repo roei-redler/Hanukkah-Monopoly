@@ -126,6 +126,7 @@ async function main(dbOverride) {
       // התחלת משחק ומשחק חדש – רק ממסך גדול. טלפונים (role=player) לא יכולים להתחיל.
       case 'start': if (c.role === 'tv' && c.big) await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
       case 'restart': if (c.role === 'tv' && c.big) game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
+      case 'lobby': if (c.role === 'tv' && c.big) game.toLobby(); else if (c.playerId) send(c, { t: 'toast', text: 'חזרה למסך הראשי אפשרית רק מהמסך הגדול' }); return;
       case 'screen': if (c.role === 'tv') c.big = isBigScreen(m, req); return;
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
       case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty')) game.useLifeline(c.playerId, m.type); return;

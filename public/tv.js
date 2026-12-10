@@ -317,7 +317,9 @@ function renderHud(prev) {
   }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
-  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}</span>`).join('');
+  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
+  $('menuBtn').classList.toggle('hidden', inLobby);
+  if (inLobby) $('confirmLobby').classList.add('hidden');
   const nOn = s.players.filter((p) => p.connected).length;
   $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…';
   $('startBtn').style.display = nOn ? '' : 'none';
@@ -502,7 +504,20 @@ function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } 
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
 $('againBtn').onclick = () => sendWs({ t: 'restart' });
+// חזרה למסך הראשי (לובי) בכל שלב – עם אישור כדי שלא ילחצו בטעות
+const confirmOpen = () => !$('confirmLobby').classList.contains('hidden');
+const openConfirm = () => { if (S && S.phase !== 'lobby') $('confirmLobby').classList.remove('hidden'); };
+const closeConfirm = () => $('confirmLobby').classList.add('hidden');
+$('menuBtn').onclick = openConfirm;
+$('lobbyNo').onclick = closeConfirm;
+$('lobbyYes').onclick = () => { closeConfirm(); sendWs({ t: 'lobby' }); };
 addEventListener('keydown', (e) => {
+  if (confirmOpen()) {
+    if (e.key === 'Enter') { closeConfirm(); sendWs({ t: 'lobby' }); }
+    else if (e.key === 'Escape' || e.key === 'Backspace') closeConfirm();
+    return;
+  }
+  if ((e.key === 'Escape' || e.key === 'm' || e.key === 'M') && S && S.phase !== 'lobby') { openConfirm(); return; }
   if (e.key === 'Enter' && S) { if (S.phase === 'lobby') sendWs({ t: 'start' }); else if (S.phase === 'finished') sendWs({ t: 'restart' }); }
   if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
 });

@@ -189,5 +189,26 @@ function client(port, role, deviceId) {
   assert.strictEqual(pl, 3);
   console.log('PASS: finish + DB persistence (answers:', rows, ')');
 
+  // --- חזרה למסך הראשי בכל שלב (ממסך גדול בלבד), עם כל השחקנים ---
+  tv.send({ t: 'restart' });
+  await waitFor(() => tv.s.phase === 'lobby', 'lobby after restart');
+  tv.send({ t: 'start' });
+  await waitFor(() => tv.s.phase === 'rolling', 'second game rolling');
+  game.players.forEach((p, i) => { p.pos = 3 + i; });
+  a.send({ t: 'lobby' }); await sleep(200); assert.notStrictEqual(tv.s.phase, 'lobby', 'a phone cannot return to the main screen');
+  const small2 = client(port, 'tv-small'); await small2.ready; await sleep(100);
+  small2.send({ t: 'lobby' }); await sleep(200); assert.notStrictEqual(tv.s.phase, 'lobby', 'a small screen cannot either');
+  small2.ws.close();
+  tv.send({ t: 'lobby' });
+  await waitFor(() => tv.s.phase === 'lobby', 'back to lobby mid-game');
+  assert.strictEqual(tv.s.players.length, 3, 'every joined player stays listed');
+  assert(tv.s.players.every((p) => p.pos === 0), 'progress reset');
+  assert.strictEqual(tv.s.question, null);
+  const ab = (await pool.query('SELECT finished_at, winner_device_id FROM games ORDER BY id DESC LIMIT 1')).rows[0];
+  assert(ab.finished_at && !ab.winner_device_id, 'DB: abandoned game closed without a winner');
+  tv.send({ t: 'start' });
+  await waitFor(() => tv.s.phase === 'rolling', 'new game from main screen');
+  console.log('PASS: return to main screen from any stage, players kept, new game starts');
+
   await shutdown(); process.exit(0);
 })().catch((e) => { console.error('FAIL:', e); process.exit(1); });

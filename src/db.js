@@ -93,6 +93,7 @@ async function createDb(poolOverride) {
       return rows[0].id;
     }),
     saveGame: safe('saveGame', (id, state) => pool.query('UPDATE games SET state=$2 WHERE id=$1', [id, JSON.stringify(state)])),
+    abandonGame: safe('abandonGame', (id) => pool.query('UPDATE games SET finished_at=now() WHERE id=$1 AND finished_at IS NULL', [id])),
     finishGame: safe('finishGame', async (id, winnerDeviceId, deviceIds) => {
       await pool.query('UPDATE games SET finished_at=now(), winner_device_id=$2 WHERE id=$1', [id, winnerDeviceId]);
       for (const d of deviceIds) {
@@ -123,6 +124,7 @@ function memoryDb() {
     getPlayer: async (d) => players.get(d) || null,
     createGame: async () => ++gid,
     saveGame: async () => {},
+    abandonGame: async () => {},
     finishGame: async () => {},
     logAnswer: async () => {},
     loadLastOpenGame: async () => null,
