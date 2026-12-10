@@ -1,11 +1,10 @@
 # Coolify: Docker Compose build pack. האתר (app) + מסד נתונים (db) ביחד.
 # בשרת הזה Caddy הוא ה-proxy (לא Traefik של Coolify), לכן ה-app מצטרף לרשת "coolify"
-# ש-Caddy מחובר אליה, ו-Caddy מנתב אליו לפי שם הקונטיינר (hanukkah-monopoly:3000).
+# ש-Caddy מחובר אליה, ו-Caddy מנתב אליו לפי כינוי הרשת hanukkah-monopoly:3000.
 # מסד הנתונים נשאר ברשת הפנימית בלבד – לא חשוף.
 services:
   app:
     build: .
-    container_name: hanukkah-monopoly
     restart: unless-stopped
     environment:
       - PORT=3000
@@ -16,8 +15,10 @@ services:
       db:
         condition: service_healthy
     networks:
-      - default
-      - coolify
+      default: {}
+      coolify:
+        aliases:
+          - hanukkah-monopoly   # שם קבוע ש-Caddy מנתב אליו (Coolify משנה את שם הקונטיינר בכל פריסה)
   db:
     image: postgres:16-alpine
     restart: unless-stopped
