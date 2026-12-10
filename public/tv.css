@@ -112,3 +112,16 @@ i.fa-solid { font-style: normal; }
 #effect.trap #effectIcon { color: #ff7b7b; } #effect.surprise #effectIcon, #effect.collect #effectIcon { color: #5dffa0; }
 .trophy { color: #ffd23f; }
 
+
+.trophy { font-size: 11vh !important; }
+#winName { font-size: 8vh !important; }
+.win-card p { font-size: 3vh !important; }
+#winBoard { max-width: 80vw; }
+.stand { border-collapse: separate; border-spacing: 0 .7vh; font-size: 3vh; min-width: 60vw; }
+.stand th { font-size: 2.2vh; opacity: .75; font-weight: 700; padding: 0 1.6vw .4vh; text-align: center; }
+.stand td { padding: 1vh 1.6vw; background: #ffffff1c; text-align: center; font-weight: 700; }
+.stand td:first-child { border-radius: 0 2vh 2vh 0; } .stand td:last-child { border-radius: 2vh 0 0 2vh; }
+.stand td.pl-name { text-align: start; min-width: 22vw; } .stand .cd { display: inline-block; width: 2.4vh; height: 2.4vh; border-radius: 50%; margin-inline-end: 1vw; vertical-align: middle; }
+.stand tr { animation: pop .5s ease-out backwards; }
+.stand tr.first td { background: #ffd23f33; color: #ffd23f; font-size: 3.6vh; }
+.stand .m1 { color: #ffd23f; } .stand .m2 { color: #cfd8e8; } .stand .m3 { color: #d98c4a; }

@@ -128,6 +128,7 @@
       const w = s.players.find((p) => p.id === s.winnerId);
       h = `<div class="center"><div style="font-size:80px">${I('trophy')}</div><h2>${w ? esc(w.name) : ''} ניצח/ה!</h2>
         ${w && w.id === you ? '<p>כל הכבוד!</p>' : '<p class="muted">בהצלחה בפעם הבאה…</p>'}</div>
+        ${standingsPhone(s)}
         <div class="bn">${I('tv')} משחק חדש יתחיל מהמסך הגדול (אוטומטית בעוד כמה שניות)</div>`;
     } else if (s.phase === 'paused') {
       h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
@@ -136,6 +137,12 @@
     }
     app.innerHTML = h;
     wire();
+  }
+
+  function standingsPhone(s) {
+    const rows = s.standings || [], last = s.board.len - 1;
+    return `<div class="card"><h2 style="margin-bottom:8px">${I('ranking-star')} טבלת דירוג</h2><table class="stand"><tr><th>מקום</th><th>שחקן/ית</th><th>משבצת</th><th>נכונות</th></tr>${rows.map((r) =>
+      `<tr class="${r.id === you ? 'me' : ''}"><td>${r.place === 1 ? I('trophy') + ' ' : ''}${L(r.place)}</td><td style="text-align:start"><span class="cd" style="background:${r.color}"></span>${esc(r.name)}</td><td>${L(r.pos + '/' + last)}</td><td>${L(r.correct)}</td></tr>`).join('')}</table></div>`;
   }
 
   function statusBox(me, mine, cur) {

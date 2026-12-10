@@ -67,7 +67,7 @@ const typeChars = { start: 's', normal: 'n', trap: 't', surprise: 'u', finish: '
 
 const freshLifelines = () => ({ audience: 1, fifty: 1 });
 const lifelineTotal = (p) => p.lifelines.audience + p.lifelines.fifty;
-const resetPlayer = (p) => { p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
+const resetPlayer = (p) => { p.correct = 0; p.wrong = 0; p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
 
 class Game {
   constructor(db, hooks = {}) {
@@ -109,7 +109,7 @@ class Game {
       this.players = s.players.map((p) => ({
         ...p, id: this.nextPid++, connected: false,
         lifelines: { audience: p.lifelines.audience | 0, fifty: p.lifelines.fifty | 0 },
-        collected: p.collected || [], elements: p.elements | 0
+        collected: p.collected || [], elements: p.elements | 0, correct: p.correct | 0, wrong: p.wrong | 0
       }));
       this.turn = Math.min(s.turn || 0, this.players.length - 1);
       this.used = new Set(s.used || []);
@@ -225,8 +225,8 @@ class Game {
     if (!this.gameId) return;
     this.db.saveGame(this.gameId, {
       board: { len: this.board.len, types: this.board.types, items: this.board.items },
-      players: this.players.map(({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected }) =>
-        ({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected })),
+      players: this.players.map(({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong }) =>
+        ({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong })),
       turn: this.turn, used: [...this.used], dir: this.dir, startedAt: this.startedAt
     });
   }
@@ -333,6 +333,7 @@ class Game {
     this.clearTimer('answer'); this.clearTimer('audience');
     q.chosen = idx; q.revealed = true; q.deadline = null;
     const ok = idx === q.correct;
+    if (ok) p.correct++; else p.wrong++;
     this.phase = 'reveal';
     const steps = this.dice[0] + this.dice[1];
     if (idx === -1) this.say(`נגמר הזמן! התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
@@ -472,8 +473,24 @@ class Game {
     this.winnerId = winner.id;
     const mins = this.startedAt ? Math.round((Date.now() - this.startedAt) / 60000) : 0;
     this.say(`${winner.name} ניצח/ה במשחק! (${mins} דקות)`, 'good');
+    this.db.saveGame(this.gameId, { finished: true, results: this.standings().map(({ id, ...r }) => r) });
     this.db.finishGame(this.gameId, winner.deviceId, this.players.map((x) => x.deviceId));
     this.changed();
+  }
+
+  // טבלת דירוג סופית: המנצח (שהגיע ראשון לסוף) במקום 1, ואחריו לפי משבצת ואז לפי תשובות נכונות
+  standings() {
+    const w = this.byId(this.winnerId);
+    const rest = this.players.filter((p) => p !== w)
+      .sort((a, b) => b.pos - a.pos || b.correct - a.correct || a.name.localeCompare(b.name, 'he'));
+    const ordered = w ? [w, ...rest] : rest;
+    let place = 0, prev = null;
+    return ordered.map((p, i) => {
+      const key = (i === 0 && w) ? 'winner' : p.pos + '|' + p.correct;
+      if (key !== prev) place = i + 1;
+      prev = key;
+      return { place, id: p.id, name: p.name, color: p.color, pos: p.pos, correct: p.correct, wrong: p.wrong, winner: p === w };
+    });
   }
 
   restart(byPlayerId) {
@@ -514,14 +531,15 @@ class Game {
       maxLifelines: MAX_LIFELINES, elementsNeeded: ELEMENTS_FOR_REWARD,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, pos: p.pos, connected: p.connected,
-        skip: p.skip, freePass: !!p.freePass, elements: p.elements, lifelines: p.lifelines
+        skip: p.skip, freePass: !!p.freePass, elements: p.elements, lifelines: p.lifelines, correct: p.correct, wrong: p.wrong
       })),
       turnPlayerId: cur && this.phase !== 'lobby' ? cur.id : null,
       hostId: this.hostId,
       dice: this.phase === 'lobby' ? null : this.dice, rollId: this.rollId,
       question, effect: this.effect, banner: this.banner, dir: this.dir,
       choice: this.phase === 'choose' && this.choice ? this.choice : null,
-      startedAt: this.startedAt, winnerId: this.winnerId
+      startedAt: this.startedAt, winnerId: this.winnerId,
+      standings: this.phase === 'finished' ? this.standings() : null
     };
   }
 

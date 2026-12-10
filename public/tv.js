@@ -344,9 +344,20 @@ function renderHud(prev) {
   if (s.phase === 'finished') {
     const win = byId.get(s.winnerId);
     $('winName').textContent = win ? win.name : '';
-    $('winBoard').innerHTML = [...s.players].sort((a, b) => b.pos - a.pos).map((p, i) => `<li>${i + 1}. ${esc(p.name)} – משבצת ${p.pos}</li>`).join('');
+    $('winBoard').innerHTML = standingsTable(s.standings || [], s.board.len - 1);
     w.classList.remove('hidden'); startAutoRestart();
   } else { w.classList.add('hidden'); stopAutoRestart(); }
+}
+
+// טבלת דירוג סופית
+const PLACE_ICON = { 1: 'trophy', 2: 'medal', 3: 'medal' };
+function standingsTable(rows, last) {
+  const head = '<tr><th>מקום</th><th>שחקן/ית</th><th>משבצת</th><th>תשובות נכונות</th><th>שגויות</th></tr>';
+  const body = rows.map((r) => `<tr class="${r.winner ? 'first' : ''}" style="animation-delay:${r.place * 0.12}s">
+    <td class="pl-place">${PLACE_ICON[r.place] ? I(PLACE_ICON[r.place], 'm' + r.place) + ' ' : ''}${L(r.place)}</td>
+    <td class="pl-name"><span class="cd" style="background:${r.color}"></span>${esc(r.name)}</td>
+    <td>${L(r.pos + '/' + last)}</td><td>${L(r.correct)}</td><td>${L(r.wrong)}</td></tr>`).join('');
+  return `<table class="stand">${head}${body}</table>`;
 }
 
 const LETTERS = ['א', 'ב', 'ג', 'ד'], LCOL = ['#3b82f6', '#ef4444', '#22a35a', '#d99a00'];

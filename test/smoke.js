@@ -177,6 +177,11 @@ function client(port, role, deviceId) {
   game.clearAll(); game.players.forEach((p) => (p.skip = false)); game.phase = 'moving';
   game.current.pos = game.len - 1; game.landed();
   await waitFor(() => tv.s.phase === 'finished', 'finished');
+  const st = tv.s.standings;
+  assert(Array.isArray(st) && st.length === 3, 'final standings table has every player');
+  assert(st[0].place === 1 && st[0].winner, 'winner is first place');
+  assert(st.every((r, i) => i === 0 || r.place >= st[i - 1].place), 'places are ordered');
+  assert(st.every((r) => Number.isInteger(r.correct) && Number.isInteger(r.wrong)), 'standings carry answer stats');
   const rows = (await pool.query('SELECT count(*)::int AS n FROM answer_log')).rows[0].n;
   const g = (await pool.query('SELECT winner_device_id FROM games ORDER BY id DESC LIMIT 1')).rows[0];
   assert(rows >= 2 && g.winner_device_id, 'DB: answers logged and winner stored');
