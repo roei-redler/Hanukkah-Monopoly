@@ -4,7 +4,8 @@ const crypto = require('crypto');
 const MAX_PLAYERS = 50;               // עד 50 שחקנים, כל אחד כלי נפרד על הלוח
 const MAX_LIFELINES = 4;               // סך גלגלי ההצלה המקסימלי לשחקן
 const ELEMENTS_FOR_REWARD = 3;
-const GAME_MINUTES = Number(process.env.GAME_MINUTES || 30);
+const GAME_MINUTES = Number(process.env.GAME_MINUTES || 40);          // משך משחק רצוי (דקות)
+const AVG_ANSWER_SEC = Number(process.env.AVG_ANSWER_SEC || 15);      // זמן תשובה ממוצע שעליו מכוילת הלוח (מתוך 30 שניות)
 const COLORS = ['#2f6bff', '#ff4d4d', '#2ecc71', '#ffc933', '#a855f7', '#ff8a3d', '#14b8a6', '#ff6fb5'];
 // צבע ייחודי לכל אחד מ-50 הכלים: 8 הראשונים קבועים, ושאר הצבעים נבחרים אוטומטית כך שכל צבע
 // יהיה הכי רחוק שאפשר מהצבעים שכבר נבחרו (דגימת "הנקודה הרחוקה ביותר").
@@ -60,10 +61,20 @@ const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f<>]/g, '')
 
 // אורך הלוח תלוי במספר השחקנים כדי שהמשחק יימשך בערך GAME_MINUTES דקות
 // (כויל בסימולציה: ~תור של 24 שניות, 70% תשובות נכונות, מנצח ראשון).
+// הטבלה כוילה בסימולציה (Monte Carlo): 70% תשובות נכונות, תשובה ממוצעת של 15 שניות, מנצח = הראשון שמגיע לסוף.
+// עם הרבה שחקנים הלוח קצר (כל אחד מקבל מעט תורות), ועם מעט שחקנים – ארוך. בין הנקודות מבצעים אינטרפולציה.
+const BOARD_TABLE = [[1, 170], [2, 170], [3, 162], [4, 126], [5, 106], [6, 91], [8, 73], [10, 62], [15, 47], [20, 38], [30, 30], [40, 25], [50, 22], [60, 20]];
 function boardLength(players) {
-  const n = Math.max(1, players);
-  const len = Math.round(((300 + 18 * n) / n) * (GAME_MINUTES / 30));
-  return Math.max(36, Math.min(170, len));
+  const n = Math.max(1, Math.min(60, players));
+  let base = BOARD_TABLE[BOARD_TABLE.length - 1][1];
+  for (let i = 1; i < BOARD_TABLE.length; i++) {
+    const [n0, l0] = BOARD_TABLE[i - 1], [n1, l1] = BOARD_TABLE[i];
+    if (n <= n1) { base = l0 + (l1 - l0) * ((n - n0) / (n1 - n0)); break; }
+  }
+  // התאמה אם שינו את משך המשחק הרצוי או את זמן התשובה הממוצע (תור ≈ 7.6 שניות קבועות + זמן תשובה + ~3 שניות תנועה)
+  const turn = (a) => 10.6 + a;
+  const len = Math.round(base * (GAME_MINUTES / 40) * (turn(15) / turn(AVG_ANSWER_SEC)));
+  return Math.max(10, Math.min(170, len));
 }
 
 let boardSeq = 0;

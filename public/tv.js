@@ -56,7 +56,7 @@ const flames = [], itemMeshes = [], tileMeshes = [];
 const TYPE = { s: 'start', n: 'normal', t: 'trap', u: 'surprise', f: 'finish' };
 
 function layout(n) {
-  const revs = n <= 50 ? 2 : n <= 80 ? 2.5 : 3;
+  const revs = n <= 26 ? 1 : n <= 50 ? 2 : n <= 80 ? 2.5 : 3;
   const R = Math.max(9, (n - 1) * 0.594 / revs), inner = R * 0.66, H = revs * 5.4;
   path = [];
   for (let i = 0; i < n; i++) {
@@ -438,7 +438,9 @@ function frame(now) {
   const many = tokens.size > 12;
   const leaders = new Set(many ? [...tokens.entries()].sort((a, b) => b[1].shown - a[1].shown).slice(0, 5).map((e) => e[0]) : []);
   for (const [id, t] of tokens) {
-    const target = t.target ?? 0;
+    // הגנה: אורך הלוח משתנה בין משחקים, ולכן אף כלי לא יכול להיות מחוץ למסלול
+    const target = Math.max(0, Math.min(N - 1, t.target ?? 0));
+    if (t.shown > N - 1) t.shown = N - 1;
     const diff = target - t.shown;
     const before = t.shown, wasMoving = !!t.moving;
     if (Math.abs(diff) > 0.001) { t.shown += Math.sign(diff) * Math.min(Math.abs(diff), dt * 2.6); t.moving = true; if (!wasMoving) t.moveFrom = before; } else { t.shown = target; t.moving = false; }

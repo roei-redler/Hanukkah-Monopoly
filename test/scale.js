@@ -9,6 +9,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, label, ms = 25000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(25); } throw new Error('timeout waiting for: ' + label); }
 
 (async () => {
+  const { boardLength } = require('../src/game');
+  const lens = [1, 2, 4, 8, 12, 20, 30, 50].map(boardLength);
+  assert(lens.every((l, i) => i === 0 || l <= lens[i - 1]), 'more players => shorter board: ' + lens);
+  assert(boardLength(50) >= 10 && boardLength(1) <= 170, 'board length within limits');
+  console.log('PASS: board length shrinks as players grow (' + lens.join(' > ') + ')');
   const db = await createDb();
   const { port, game, shutdown } = await main(db);
   const mk = (role, i) => {
