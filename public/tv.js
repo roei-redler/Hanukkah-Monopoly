@@ -4,12 +4,6 @@ import * as THREE from '/vendor/three.module.min.js';
 // ======================= חיבור =======================
 let ws, S = null, clockOffset = 0, joinInfo = null, firstState = true;
 const $ = (id) => document.getElementById(id);
-// מסך קטן/טלפון אינו מסך משחק: מפנים לדף השחקנים
-// ?tv=1 = המשתמש קבע ידנית שזה מסך גדול (למקרה שהדפדפן בטלוויזיה מדווח על מסך קטן)
-const FORCE_TV = /[?&]tv=1/.test(location.search);
-const SCREEN = { sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight, force: FORCE_TV };
-const IS_PHONE_UA = /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
-if (IS_PHONE_UA || (!FORCE_TV && Math.min(screen.width, screen.height) < 480)) location.replace('/play');
 const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייקון Font Awesome
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
 let fontsOk = false;
@@ -17,7 +11,7 @@ const sendWs = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', ...SCREEN }); };
+  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv' }); };
   ws.onclose = () => { $('conn').classList.remove('hidden'); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -416,7 +410,7 @@ function resize() {
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 const baseR = () => Math.max(geo.R * 3.2, geo.H * 3.6) * (innerWidth / innerHeight < 1.5 ? 1.2 : 1);
-addEventListener('resize', () => { resize(); sendWs({ t: 'screen', sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight }); }); resize();
+addEventListener('resize', resize); resize();
 
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

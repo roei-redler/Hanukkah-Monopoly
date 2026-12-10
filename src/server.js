@@ -11,19 +11,8 @@ const { Game } = require('./game');
 const PORT = Number(process.env.PORT || 3000);
 const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
-// זיהוי מסך גדול לפי גודל החלון שהדפדפן מדווח (ולא מכשיר נייד לפי ה-User-Agent)
-// הכלל: מסך גדול הוא כל מסך שאינו בגודל טלפון נייד. מודדים לפי גודל המסך הפיזי
-// (ולא גודל החלון), כי חלון דפדפן בטלוויזיה/מחשב יכול להיות קטן או מדווח בפיקסלים שונים.
-// טלפונים: הצלע הקצרה של המסך קטנה מ-540 פיקסלים (CSS), או User-Agent של טלפון.
-const PHONE_MAX_SHORT_SIDE = 480;
-function isBigScreen(m, req) {
-  const ua = String((req && req.headers['user-agent']) || '');
-  if (/iPhone|iPod|Android.*Mobile/i.test(ua)) return false;
-  if (m.force === true) return true;   // המשתמש אישר ידנית שזה מסך גדול (?tv=1); טלפונים נחסמים לפי ה-User-Agent למעלה
-  const sw = Number(m.sw) || Number(m.w), sh = Number(m.sh) || Number(m.h);
-  if (!(sw > 0 && sh > 0)) return false;
-  return Math.min(sw, sh) >= PHONE_MAX_SHORT_SIDE;
-}
+// בלי זיהוי גודל מסך: מסך המשחק הוא הדף הראשי "/" (role=tv), והשחקנים נכנסים דרך "/play" (role=player).
+// רק מסך המשחק יכול להתחיל משחק / משחק חדש / לחזור למסך הראשי; שחקן בטלפון לא יכול.
 
 function baseUrl(req) {
   if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
@@ -124,9 +113,7 @@ async function main(dbOverride) {
       case 'hello': {
         if (m.role === 'tv') {
           c.role = 'tv';
-          c.big = isBigScreen(m, req);
-          console.log(`[tv] מסך ${m.sw}x${m.sh}, חלון ${m.w}x${m.h}, force=${m.force === true}, big=${c.big}, ua=${String(req.headers['user-agent'] || '').slice(0, 90)}`);
-          send(c, { t: 'init', big: c.big }); broadcast(); return;
+          send(c, { t: 'init' }); broadcast(); return;
         }
         if (!DEVICE_RE.test(String(m.deviceId || ''))) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
         c.role = 'player'; c.deviceId = m.deviceId;
@@ -149,10 +136,9 @@ async function main(dbOverride) {
       case 'surprise': if (c.playerId) game.surprise(c.playerId, m.opt, m.target); return;
       case 'rename': if (c.role === 'player') game.rename(c.deviceId, m.name); return;
       // התחלת משחק ומשחק חדש – רק ממסך גדול. טלפונים (role=player) לא יכולים להתחיל.
-      case 'start': if (c.role === 'tv' && c.big) await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
-      case 'restart': if (c.role === 'tv' && c.big) game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
-      case 'lobby': if (c.role === 'tv' && c.big) game.toLobby(); else if (c.playerId) send(c, { t: 'toast', text: 'חזרה למסך הראשי אפשרית רק מהמסך הגדול' }); return;
-      case 'screen': if (c.role === 'tv') c.big = isBigScreen(m, req); return;
+      case 'start': if (c.role === 'tv') await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
+      case 'restart': if (c.role === 'tv') game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
+      case 'lobby': if (c.role === 'tv') game.toLobby(); else if (c.playerId) send(c, { t: 'toast', text: 'חזרה למסך הראשי אפשרית רק מהמסך הגדול' }); return;
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
       case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty')) game.useLifeline(c.playerId, m.type); return;
       case 'vote': if (c.playerId) game.vote(c.playerId, m.i); return;
@@ -175,4 +161,4 @@ async function main(dbOverride) {
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
-module.exports = { main, isBigScreen };
+module.exports = { main };
