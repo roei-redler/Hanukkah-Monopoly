@@ -29,3 +29,6 @@ DATABASE_URL=postgres://... npm start     # בלי DATABASE_URL המשחק עו�
 npm test                                  # בדיקת עשן מקצה לקצה (pg-mem)
 ```
 שאלות נוספות: להוסיף שורות לטבלה `questions` (`options` = מערך JSON, האפשרות הראשונה היא הנכונה).
+
+## פריסה אוטומטית
+דחיפה לענף `main` מפעילה פריסה מחדש ב-Coolify דרך Webhook של GitHub.
