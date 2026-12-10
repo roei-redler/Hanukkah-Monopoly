@@ -102,6 +102,7 @@ function client(port, role, deviceId) {
     const pl = game.current; pl.pos = 5; pl.elements = 2; pl.collected = []; pl.lifelines = { audience: 1, fifty: 1 };
     game.phase = 'moving'; game.landed();
     await waitFor(() => tv.s.phase === 'effect' && tv.s.effect.type === 'collect', 'collect effect');
+    assert.strictEqual(tv.s.effect.label, 'Sufganiyah', 'popup shows the English element name');
     await waitFor(() => game.phase === 'moving' || game.phase === 'rolling', 'collect applied');
     assert.strictEqual(pl.elements, 0, 'counter reset');
     assert.strictEqual(pl.lifelines.audience + pl.lifelines.fifty, 3, 'got a lifeline');

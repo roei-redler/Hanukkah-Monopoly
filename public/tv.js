@@ -333,7 +333,7 @@ function renderHud(prev) {
     $('effectSub').innerHTML = `<span>${I('road-barrier')} מכשול לשחקן אחר</span><span>${I('rocket')} קפיצה 5 קדימה</span><span>${I('ticket')} פטור משאלה בתור הבא</span><span>${I('repeat')} היפוך סדר התורות</span>`;
     ef.classList.remove('hidden'); ef.dataset.k = '';
   } else if (s.phase === 'effect' && s.effect) {
-    $('effectSub').innerHTML = '';
+    $('effectSub').innerHTML = s.effect.label ? `<span class="en" dir="ltr">${esc(s.effect.label)}</span>` : '';
     if (ef.dataset.k !== String(s.banner && s.banner.id)) { ef.className = s.effect.type; ef.dataset.k = String(s.banner && s.banner.id); void ef.offsetWidth; }
     $('effectIcon').innerHTML = I(s.effect.icon.replace(/^fa-/, '')); $('effectText').textContent = s.effect.text; ef.classList.remove('hidden');
   } else { ef.classList.add('hidden'); ef.dataset.k = ''; }

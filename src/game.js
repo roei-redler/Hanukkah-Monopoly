@@ -8,12 +8,12 @@ const GAME_MINUTES = Number(process.env.GAME_MINUTES || 30);
 const COLORS = ['#2f6bff', '#ff4d4d', '#2ecc71', '#ffc933', '#a855f7', '#ff8a3d', '#14b8a6', '#ff6fb5'];
 
 const ELEMENTS = {
-  menorah: { icon: 'fa-menorah', name: 'חנוכייה' },
-  candle: { icon: 'fa-fire-flame-curved', name: 'נר' },
-  dreidel: { icon: 'fa-dharmachakra', name: 'סביבון' },
-  donut: { icon: 'fa-cookie', name: 'סופגנייה' },
-  latke: { icon: 'fa-bread-slice', name: 'לביבה' },
-  oil: { icon: 'fa-oil-can', name: 'פך שמן' }
+  menorah: { icon: 'fa-menorah', en: 'Menorah', name: 'חנוכייה' },
+  candle: { icon: 'fa-fire-flame-curved', en: 'Candle', name: 'נר' },
+  dreidel: { icon: 'fa-dharmachakra', en: 'Dreidel', name: 'סביבון' },
+  donut: { icon: 'fa-cookie', en: 'Sufganiyah', name: 'סופגנייה' },
+  latke: { icon: 'fa-bread-slice', en: 'Latke', name: 'לביבה' },
+  oil: { icon: 'fa-oil-can', en: 'Oil Jar', name: 'פך שמן' }
 };
 const ELEMENT_KEYS = Object.keys(ELEMENTS);
 
@@ -379,7 +379,7 @@ class Game {
       else { reward = pick(['audience', 'fifty']); text += ` – גלגל הצלה חדש: ${reward === 'audience' ? 'שאל את הקהל' : '50:50'}!`; }
     }
     this.runEffect('collect', {
-      icon: el.icon, text,
+      icon: el.icon, label: el.en, text,
       apply: () => {
         p.collected.push(p.pos);
         p.elements = n >= ELEMENTS_FOR_REWARD ? 0 : n;
@@ -436,7 +436,7 @@ class Game {
 
   runEffect(type, fx) {
     const p = this.current;
-    this.effect = { type, icon: fx.icon, text: fx.text };
+    this.effect = { type, icon: fx.icon, text: fx.text, label: fx.label || null };
     this.phase = 'effect';
     this.say(fx.text, type === 'trap' ? 'bad' : 'good');
     this.changed();

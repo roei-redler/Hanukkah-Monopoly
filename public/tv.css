@@ -111,3 +111,5 @@ i.fa-solid { font-style: normal; }
 #effectIcon { color: #ffd23f; }
 #effect.trap #effectIcon { color: #ff7b7b; } #effect.surprise #effectIcon, #effect.collect #effectIcon { color: #5dffa0; }
 .trophy { color: #ffd23f; }
+
+#effectSub .en { font-size: 6vh; font-weight: 900; color: #ffd23f; background: none; letter-spacing: .3vh; }
