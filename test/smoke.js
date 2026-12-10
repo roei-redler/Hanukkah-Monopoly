@@ -134,21 +134,21 @@ function client(port, role, deviceId) {
   console.log('PASS: surprise option 1: obstacle + alert to target');
 
   // קפיצה 5
-  game.clearAll(); game.phase = 'moving'; sp.pos = 3; game.landed();
+  game.clearAll(); game.turn = game.players.indexOf(sp); game.phase = 'moving'; sp.pos = 3; game.landed();
   await waitFor(() => tv.s.phase === 'choose', 'choose 2');
   sc.send({ t: 'surprise', opt: 2 });
   await waitFor(() => tv.s.players.find((p) => p.id === sp.id).pos === 8, 'jump 5');
   console.log('PASS: surprise option 2: +5');
 
   // פטור
-  game.clearAll(); game.phase = 'moving'; sp.pos = 3; game.landed();
+  game.clearAll(); game.turn = game.players.indexOf(sp); game.phase = 'moving'; sp.pos = 3; game.landed();
   await waitFor(() => tv.s.phase === 'choose', 'choose 3');
   sc.send({ t: 'surprise', opt: 3 });
   await waitFor(() => game.players.find((p) => p.id === sp.id).freePass === true, 'free pass');
   console.log('PASS: surprise option 3: free pass');
 
   // היפוך
-  game.clearAll(); game.phase = 'moving'; sp.pos = 3; game.freePass = false; game.landed();
+  game.clearAll(); game.turn = game.players.indexOf(sp); game.phase = 'moving'; sp.pos = 3; game.landed();
   await waitFor(() => tv.s.phase === 'choose', 'choose 4');
   sc.send({ t: 'surprise', opt: 4 });
   await waitFor(() => tv.s.dir === -1, 'reverse');
@@ -190,14 +190,13 @@ function client(port, role, deviceId) {
     const r = await fetch(`http://localhost:${port}/`);
     const html = await r.text();
     assert(/no-store/.test(r.headers.get('cache-control') || ''), 'HTML is no-store');
-    assert(/clear-site-data/i.test([...r.headers.keys()].join(',')), 'first visit clears the old browser cache');
     assert(/src="\/tv\.js\?v=[a-z0-9]+"/.test(html), 'script URL is versioned');
     const build = (html.match(/tv\.js\?v=([a-z0-9]+)/) || [])[1];
-    const r2 = await fetch(`http://localhost:${port}/`, { headers: { cookie: `hm_build=${build}` } });
-    assert(!r2.headers.get('clear-site-data'), 'cache is cleared only once per version');
+    const chk = await fetch(`http://localhost:${port}/check`);
+    assert(chk.status === 200 && /WebSocket/.test(await chk.text()), 'diagnostic page /check is served');
     const js = await fetch(`http://localhost:${port}/tv.js?v=${build}`);
     assert(/no-cache/.test(js.headers.get('cache-control') || ''), 'JS always revalidated');
-    console.log('PASS: no stale cache (versioned URLs, no-store HTML, one-time cache clear)');
+    console.log('PASS: no stale cache (versioned URLs, no-store HTML) and /check page');
   }
 
   // --- חזרה למסך הראשי בכל שלב (ממסך גדול בלבד), עם כל השחקנים ---

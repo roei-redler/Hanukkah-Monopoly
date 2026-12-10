@@ -66,16 +66,12 @@ async function main(dbOverride) {
       }
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       res.setHeader('Pragma', 'no-cache');
-      // בביקור הראשון אחרי כל פריסה חדשה: מנקים את מטמון הדפדפן של האתר (פעם אחת בלבד לגרסה)
-      if (!String(req.headers.cookie || '').includes('hm_build=' + BUILD)) {
-        res.setHeader('Clear-Site-Data', '"cache"');
-        res.append('Set-Cookie', `hm_build=${BUILD}; Path=/; Max-Age=31536000; SameSite=Lax${req.secure ? '; Secure' : ''}`);
-      }
       res.type('html').send(pageCache[file]);
     };
   }
   app.get(['/', '/index.html'], page('index.html'));
   app.get(['/play', '/play.html'], page('play.html'));
+  app.get('/check', page('check.html'));   // דף אבחון חיבור לפתיחה בטלפון/טלוויזיה
   // קוד האתר תמיד נבדק מול השרת (ETag); ספריות חיצוניות (three, אייקונים) נשמרות ליום
   app.use(express.static(pub, {
     index: false, extensions: ['html'], maxAge: 0,
