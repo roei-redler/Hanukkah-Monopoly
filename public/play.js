@@ -2,7 +2,7 @@
   'use strict';
   // מסך שאינו בגודל טלפון (טלוויזיה/מחשב) הוא מסך המשחק: מעבירים אותו לדף הראשי.
   // מי שרוצה לשחק מטאבלט/מחשב יכול להוסיף ?force=1 לכתובת.
-  const isPhone = Math.min(screen.width, screen.height) < 540 || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
+  const isPhone = Math.min(screen.width, screen.height) < 480 || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
   if (!isPhone && !/[?&]force=1/.test(location.search)) { location.replace('/'); return; }
   const $ = (id) => document.getElementById(id);
   const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;          // אייקון Font Awesome
@@ -139,6 +139,7 @@
     } else {
       h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
     }
+    h += `<p class="muted" style="text-align:center;margin-top:18px"><a href="/?tv=1" style="color:#9db8ff">זהו מסך גדול (טלוויזיה/מחשב)? לחצו כאן</a></p>`;
     app.innerHTML = h;
     wire();
   }

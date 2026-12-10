@@ -189,6 +189,21 @@ function client(port, role, deviceId) {
   assert.strictEqual(pl, 3);
   console.log('PASS: finish + DB persistence (answers:', rows, ')');
 
+  // --- מטמון: דפי HTML ללא מטמון, וכתובות JS/CSS עם גרסה ---
+  {
+    const r = await fetch(`http://localhost:${port}/`);
+    const html = await r.text();
+    assert(/no-store/.test(r.headers.get('cache-control') || ''), 'HTML is no-store');
+    assert(/clear-site-data/i.test([...r.headers.keys()].join(',')), 'first visit clears the old browser cache');
+    assert(/src="\/tv\.js\?v=[a-z0-9]+"/.test(html), 'script URL is versioned');
+    const build = (html.match(/tv\.js\?v=([a-z0-9]+)/) || [])[1];
+    const r2 = await fetch(`http://localhost:${port}/`, { headers: { cookie: `hm_build=${build}` } });
+    assert(!r2.headers.get('clear-site-data'), 'cache is cleared only once per version');
+    const js = await fetch(`http://localhost:${port}/tv.js?v=${build}`);
+    assert(/no-cache/.test(js.headers.get('cache-control') || ''), 'JS always revalidated');
+    console.log('PASS: no stale cache (versioned URLs, no-store HTML, one-time cache clear)');
+  }
+
   // --- חזרה למסך הראשי בכל שלב (ממסך גדול בלבד), עם כל השחקנים ---
   tv.send({ t: 'restart' });
   await waitFor(() => tv.s.phase === 'lobby', 'lobby after restart');

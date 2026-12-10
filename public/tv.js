@@ -5,8 +5,11 @@ import * as THREE from '/vendor/three.module.min.js';
 let ws, S = null, clockOffset = 0, joinInfo = null, firstState = true;
 const $ = (id) => document.getElementById(id);
 // מסך קטן/טלפון אינו מסך משחק: מפנים לדף השחקנים
-const SCREEN = { sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight };
-if (Math.min(screen.width, screen.height) < 540 || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent)) location.replace('/play');
+// ?tv=1 = המשתמש קבע ידנית שזה מסך גדול (למקרה שהדפדפן בטלוויזיה מדווח על מסך קטן)
+const FORCE_TV = /[?&]tv=1/.test(location.search);
+const SCREEN = { sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight, force: FORCE_TV };
+const IS_PHONE_UA = /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
+if (IS_PHONE_UA || (!FORCE_TV && Math.min(screen.width, screen.height) < 480)) location.replace('/play');
 const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייקון Font Awesome
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
 let fontsOk = false;

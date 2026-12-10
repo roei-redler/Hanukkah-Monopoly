@@ -1,4 +1,5 @@
 const http = require('http');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
@@ -14,10 +15,11 @@ const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // הכלל: מסך גדול הוא כל מסך שאינו בגודל טלפון נייד. מודדים לפי גודל המסך הפיזי
 // (ולא גודל החלון), כי חלון דפדפן בטלוויזיה/מחשב יכול להיות קטן או מדווח בפיקסלים שונים.
 // טלפונים: הצלע הקצרה של המסך קטנה מ-540 פיקסלים (CSS), או User-Agent של טלפון.
-const PHONE_MAX_SHORT_SIDE = 540;
+const PHONE_MAX_SHORT_SIDE = 480;
 function isBigScreen(m, req) {
   const ua = String((req && req.headers['user-agent']) || '');
   if (/iPhone|iPod|Android.*Mobile/i.test(ua)) return false;
+  if (m.force === true) return true;   // המשתמש אישר ידנית שזה מסך גדול (?tv=1); טלפונים נחסמים לפי ה-User-Agent למעלה
   const sw = Number(m.sw) || Number(m.w), sh = Number(m.sh) || Number(m.h);
   if (!(sw > 0 && sh > 0)) return false;
   return Math.min(sw, sh) >= PHONE_MAX_SHORT_SIDE;
@@ -64,11 +66,33 @@ async function main(dbOverride) {
     res.json({ url, svg });
   });
   const pub = path.join(__dirname, '..', 'public');
-  app.get('/play', (req, res) => res.sendFile(path.join(pub, 'play.html')));
-  // קוד האתר מתעדכן בלי מטמון (ETag); ספריות חיצוניות (three, אייקונים) נשמרות ליום
+  // מזהה גרסה: משתנה בכל פריסה, ולכן כל קובץ JS/CSS מקבל כתובת חדשה (?v=...) והמטמון הישן לא בשימוש.
+  const BUILD = (String(process.env.SOURCE_COMMIT || '').slice(0, 8) || Date.now().toString(36)) + '';
+  const pageCache = {};
+  function page(file) {
+    return (req, res) => {
+      if (!pageCache[file]) {
+        pageCache[file] = fs.readFileSync(path.join(pub, file), 'utf8')
+          .replace(/((?:src|href)=")(\/[^"?]+\.(?:js|css))"/g, `$1$2?v=${BUILD}"`);
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      // בביקור הראשון אחרי כל פריסה חדשה: מנקים את מטמון הדפדפן של האתר (פעם אחת בלבד לגרסה)
+      if (!String(req.headers.cookie || '').includes('hm_build=' + BUILD)) {
+        res.setHeader('Clear-Site-Data', '"cache"');
+        res.append('Set-Cookie', `hm_build=${BUILD}; Path=/; Max-Age=31536000; SameSite=Lax${req.secure ? '; Secure' : ''}`);
+      }
+      res.type('html').send(pageCache[file]);
+    };
+  }
+  app.get(['/', '/index.html'], page('index.html'));
+  app.get(['/play', '/play.html'], page('play.html'));
+  // קוד האתר תמיד נבדק מול השרת (ETag); ספריות חיצוניות (three, אייקונים) נשמרות ליום
   app.use(express.static(pub, {
-    extensions: ['html'], maxAge: 0,
-    setHeaders: (res, p) => { if (p.replace(/\\/g, '/').includes('/vendor/')) res.setHeader('Cache-Control', 'public, max-age=86400'); }
+    index: false, extensions: ['html'], maxAge: 0,
+    setHeaders: (res, p) => {
+      res.setHeader('Cache-Control', p.replace(/\\/g, '/').includes('/vendor/') ? 'public, max-age=86400' : 'no-cache');
+    }
   }));
 
   const server = http.createServer(app);
@@ -101,6 +125,7 @@ async function main(dbOverride) {
         if (m.role === 'tv') {
           c.role = 'tv';
           c.big = isBigScreen(m, req);
+          console.log(`[tv] מסך ${m.sw}x${m.sh}, חלון ${m.w}x${m.h}, force=${m.force === true}, big=${c.big}, ua=${String(req.headers['user-agent'] || '').slice(0, 90)}`);
           send(c, { t: 'init', big: c.big }); broadcast(); return;
         }
         if (!DEVICE_RE.test(String(m.deviceId || ''))) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
