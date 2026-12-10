@@ -121,16 +121,14 @@
     const banner = s.banner ? `<div class="bn ${s.banner.kind}">${esc(s.banner.text)}</div>` : '';
 
     if (s.phase === 'lobby') {
-      const host = s.hostId === you;
       h = `<div class="card"><h2>${I('hand')} ברוכים הבאים!</h2><p class="muted" style="margin:6px 0 10px">השם שלך מופיע למעלה – לחצו עליו כדי לשנות.</p>
-        <div class="list">${s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.id === s.hostId ? ' ' + I('crown') : ''}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
-        ${host ? `<button class="btn gold" id="startBtn">התחלת משחק ${I('play', 'fa-flip-horizontal')}</button><p class="muted" style="text-align:center">את/ה המארח/ת ${I('crown')} – התחילו כשכולם הצטרפו</p>`
-          : `<div class="bn">ממתינים שהמארח/ת יתחיל/ה את המשחק…</div>`}`;
+        <div class="list">${s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
+        <div class="bn">${I('tv')} ממתינים שהמשחק יתחיל מהמסך הגדול…</div>`;
     } else if (s.phase === 'finished') {
       const w = s.players.find((p) => p.id === s.winnerId);
       h = `<div class="center"><div style="font-size:80px">${I('trophy')}</div><h2>${w ? esc(w.name) : ''} ניצח/ה!</h2>
         ${w && w.id === you ? '<p>כל הכבוד!</p>' : '<p class="muted">בהצלחה בפעם הבאה…</p>'}</div>
-        ${s.hostId === you ? '<button class="btn gold" id="againBtn">משחק חדש</button>' : '<div class="bn">המארח/ת יתחיל/ה משחק חדש בקרוב (או שהמסך הגדול יעשה זאת אוטומטית)</div>'}`;
+        <div class="bn">${I('tv')} משחק חדש יתחיל מהמסך הגדול (אוטומטית בעוד כמה שניות)</div>`;
     } else if (s.phase === 'paused') {
       h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
     } else {
@@ -195,8 +193,6 @@
 
   function wire() {
     const b = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
-    b('startBtn', () => send({ t: 'start' }));
-    b('againBtn', () => send({ t: 'restart' }));
     b('backBtn', () => { pickingTarget = false; render(); });
     document.querySelectorAll('.opt[data-i]').forEach((e) => e.onclick = () => {
       const i = +e.dataset.i;

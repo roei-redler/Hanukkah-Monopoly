@@ -4,6 +4,8 @@ import * as THREE from '/vendor/three.module.min.js';
 // ======================= חיבור =======================
 let ws, S = null, clockOffset = 0, joinInfo = null, firstState = true;
 const $ = (id) => document.getElementById(id);
+// מסך קטן/טלפון אינו מסך משחק: מפנים לדף השחקנים
+if (innerWidth < 900 || /Mobi|iPhone|iPod/i.test(navigator.userAgent)) location.replace('/play');
 const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייקון Font Awesome
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
 let fontsOk = false;
@@ -11,7 +13,7 @@ const sendWs = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv' }); };
+  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', w: innerWidth, h: innerHeight }); };
   ws.onclose = () => { $('conn').classList.remove('hidden'); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -314,9 +316,9 @@ function renderHud(prev) {
   }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
-  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.id === s.hostId ? ' ' + I('crown') : ''}</span>`).join('');
+  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}</span>`).join('');
   const nOn = s.players.filter((p) => p.connected).length;
-  $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · המארח/ת (${I('crown')}) מתחיל/ה מהטלפון, או לחצו Enter על המסך` : 'ממתינים לשחקנים…';
+  $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…';
   $('startBtn').style.display = nOn ? '' : 'none';
   $('miniQr').classList.toggle('hidden', inLobby || !joinInfo);
   // קוביות
@@ -397,7 +399,7 @@ function resize() {
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 const baseR = () => Math.max(geo.R * 3.2, geo.H * 3.6) * (innerWidth / innerHeight < 1.5 ? 1.2 : 1);
-addEventListener('resize', resize); resize();
+addEventListener('resize', () => { resize(); sendWs({ t: 'screen', w: innerWidth, h: innerHeight }); }); resize();
 
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

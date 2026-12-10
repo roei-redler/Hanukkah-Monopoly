@@ -10,6 +10,15 @@ const { Game } = require('./game');
 const PORT = Number(process.env.PORT || 3000);
 const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
+// זיהוי מסך גדול לפי גודל החלון שהדפדפן מדווח (ולא מכשיר נייד לפי ה-User-Agent)
+const BIG_MIN_WIDTH = 900;
+function isBigScreen(m, req) {
+  const w = Number(m.w), h = Number(m.h);
+  const ua = String((req && req.headers['user-agent']) || '');
+  if (!(w >= BIG_MIN_WIDTH && h >= 500)) return false;
+  return !/Mobi|iPhone|iPod/i.test(ua);
+}
+
 function baseUrl(req) {
   if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').toString().split(',')[0];
@@ -85,7 +94,11 @@ async function main(dbOverride) {
   async function handle(c, m, req) {
     switch (m.t) {
       case 'hello': {
-        if (m.role === 'tv') { c.role = 'tv'; send(c, { t: 'init' }); broadcast(); return; }
+        if (m.role === 'tv') {
+          c.role = 'tv';
+          c.big = isBigScreen(m, req);
+          send(c, { t: 'init', big: c.big }); broadcast(); return;
+        }
         if (!DEVICE_RE.test(String(m.deviceId || ''))) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
         c.role = 'player'; c.deviceId = m.deviceId;
         const r = await game.join(m.deviceId, m.name);
@@ -106,8 +119,10 @@ async function main(dbOverride) {
       }
       case 'surprise': if (c.playerId) game.surprise(c.playerId, m.opt, m.target); return;
       case 'rename': if (c.role === 'player') game.rename(c.deviceId, m.name); return;
-      case 'start': if (c.role === 'tv') await game.start(null); else if (c.playerId) await game.start(c.playerId); return;
-      case 'restart': if (c.role === 'tv') game.restart(null); else if (c.playerId) game.restart(c.playerId); return;
+      // התחלת משחק ומשחק חדש – רק ממסך גדול. טלפונים (role=player) לא יכולים להתחיל.
+      case 'start': if (c.role === 'tv' && c.big) await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
+      case 'restart': if (c.role === 'tv' && c.big) game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
+      case 'screen': if (c.role === 'tv') c.big = isBigScreen(m, req); return;
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
       case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty')) game.useLifeline(c.playerId, m.type); return;
       case 'vote': if (c.playerId) game.vote(c.playerId, m.i); return;
@@ -130,4 +145,4 @@ async function main(dbOverride) {
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
-module.exports = { main };
+module.exports = { main, isBigScreen };

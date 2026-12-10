@@ -24,8 +24,9 @@ function client(port, role, deviceId) {
   });
   c.send = (o) => c.ws.send(JSON.stringify(o));
   c.ready = new Promise((r) => c.ws.on('open', r)).then(() => {
-    if (role === 'tv') c.send({ t: 'hello', role: 'tv' });
+    if (role === 'tv') c.send({ t: 'hello', role: 'tv', w: 1920, h: 1080 });
     else if (role === 'peek-only') { /* manual */ }
+    else if (role === 'tv-small') c.send({ t: 'hello', role: 'tv', w: 390, h: 800 });
     else c.send({ t: 'hello', role: 'player', deviceId, fp: 'fp-' + deviceId.slice(0, 4), name: 'P-' + deviceId.slice(0, 3) });
   });
   return c;
@@ -52,8 +53,11 @@ function client(port, role, deviceId) {
   await waitFor(() => tv.s.players.find((p) => p.name === 'דוד'), 'rename');
 
   // רק המארח (הראשון) יכול להתחיל
-  b.send({ t: 'start' }); await sleep(200); assert.strictEqual(tv.s.phase, 'lobby', 'non-host cannot start');
-  a.send({ t: 'start' });
+  a.send({ t: 'start' }); await sleep(200); assert.strictEqual(tv.s.phase, 'lobby', 'a phone (even the first player) cannot start the game');
+  const small = client(port, 'tv-small'); await small.ready; await sleep(100);
+  small.send({ t: 'start' }); await sleep(200); assert.strictEqual(tv.s.phase, 'lobby', 'a small screen claiming to be a TV cannot start');
+  small.ws.close();
+  tv.send({ t: 'start' });
   await waitFor(() => tv.s.phase === 'rolling', 'rolling');
   assert(tv.s.dice && tv.s.dice.length === 2);
   const first = tv.s.turnPlayerId;
