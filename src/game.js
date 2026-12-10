@@ -1,0 +1,533 @@
+// מנוע המשחק – מקור האמת היחיד למצב המשחק. כל הלוגיקה בצד השרת.
+const crypto = require('crypto');
+
+const MAX_PLAYERS = 8;
+const MAX_LIFELINES = 4;               // סך גלגלי ההצלה המקסימלי לשחקן
+const ELEMENTS_FOR_REWARD = 3;
+const GAME_MINUTES = Number(process.env.GAME_MINUTES || 30);
+const COLORS = ['#2f6bff', '#ff4d4d', '#2ecc71', '#ffc933', '#a855f7', '#ff8a3d', '#14b8a6', '#ff6fb5'];
+
+const ELEMENTS = {
+  menorah: { icon: 'fa-menorah', name: 'חנוכייה' },
+  candle: { icon: 'fa-fire-flame-curved', name: 'נר' },
+  dreidel: { icon: 'fa-dharmachakra', name: 'סביבון' },
+  donut: { icon: 'fa-cookie', name: 'סופגנייה' },
+  latke: { icon: 'fa-bread-slice', name: 'לביבה' },
+  oil: { icon: 'fa-oil-can', name: 'פך שמן' }
+};
+const ELEMENT_KEYS = Object.keys(ELEMENTS);
+
+const T = {
+  ROLL: 3800,
+  ANSWER: 30000,
+  AUDIENCE: 15000,
+  CHOOSE: 25000,
+  REVEAL: 3800,
+  STEP: 420,
+  AFTER_MOVE: 700,
+  EFFECT: 3600
+};
+
+const rnd = (n) => crypto.randomInt(n);
+const pick = (arr) => arr[rnd(arr.length)];
+function shuffle(a) {
+  const r = a.slice();
+  for (let i = r.length - 1; i > 0; i--) { const j = rnd(i + 1); [r[i], r[j]] = [r[j], r[i]]; }
+  return r;
+}
+const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+
+// אורך הלוח תלוי במספר השחקנים כדי שהמשחק יימשך בערך GAME_MINUTES דקות
+// (כויל בסימולציה: ~תור של 24 שניות, 70% תשובות נכונות, מנצח ראשון).
+function boardLength(players) {
+  const n = Math.max(1, players);
+  const len = Math.round(((300 + 18 * n) / n) * (GAME_MINUTES / 30));
+  return Math.max(36, Math.min(170, len));
+}
+
+let boardSeq = 0;
+function buildBoard(players) {
+  const len = boardLength(players);
+  const types = Array(len).fill('normal');
+  types[0] = 'start'; types[len - 1] = 'finish';
+  // מלכודות והפתעות – אקראי, לא צמודות ולא בתחילת/סוף הלוח
+  const special = [];
+  for (let i = 4; i < len - 3; i++) {
+    if (special.length && i - special[special.length - 1] < 3) continue;
+    const x = Math.random();
+    if (x < 0.13) { types[i] = 'trap'; special.push(i); }
+    else if (x < 0.27) { types[i] = 'surprise'; special.push(i); }
+  }
+  // אלמנטים של חנוכה על חלק מהמשבצות הרגילות
+  const items = {};
+  for (let i = 1; i < len - 1; i++) if (types[i] === 'normal' && Math.random() < 0.32) items[i] = pick(ELEMENT_KEYS);
+  return { id: ++boardSeq, len, types, items };
+}
+const typeChars = { start: 's', normal: 'n', trap: 't', surprise: 'u', finish: 'f' };
+
+const freshLifelines = () => ({ audience: 1, fifty: 1 });
+const lifelineTotal = (p) => p.lifelines.audience + p.lifelines.fifty;
+const resetPlayer = (p) => { p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
+
+class Game {
+  constructor(db, hooks = {}) {
+    this.db = db;
+    this.hooks = hooks;           // { onChange(), onToast(playerId, text), onAlert(playerId, kind, text) }
+    this.timers = {};
+    this.questions = [];
+    this.used = new Set();
+    this.players = [];
+    this.nextPid = 1;
+    this.turn = 0;
+    this.phase = 'lobby';
+    this.rollId = 0;
+    this.bannerId = 0;
+    this.banner = null;
+    this.dice = null;
+    this.q = null;
+    this.effect = null;
+    this.extraTurn = false;
+    this.winnerId = null;
+    this.gameId = null;
+    this.version = 0;
+    this.dir = 1;
+    this.choice = null;
+    this.startedAt = null;
+    this.board = buildBoard(4);
+  }
+
+  get len() { return this.board.len; }
+
+  async init() {
+    this.questions = await this.db.loadQuestions();
+    if (this.questions.length < 4) console.warn('[game] מעט מאוד שאלות במסד!');
+    const open = await this.db.loadLastOpenGame();
+    if (open && open.state && Array.isArray(open.state.players) && open.state.players.length && open.state.board) {
+      const s = open.state;
+      this.gameId = open.id;
+      this.board = { ...s.board, id: ++boardSeq };
+      this.players = s.players.map((p) => ({
+        ...p, id: this.nextPid++, connected: false,
+        lifelines: { audience: p.lifelines.audience | 0, fifty: p.lifelines.fifty | 0 },
+        collected: p.collected || [], elements: p.elements | 0
+      }));
+      this.turn = Math.min(s.turn || 0, this.players.length - 1);
+      this.used = new Set(s.used || []);
+      this.dir = s.dir === -1 ? -1 : 1;
+      this.startedAt = s.startedAt || Date.now();
+      this.phase = 'paused';
+      console.log(`[game] שוחזר משחק #${open.id} עם ${this.players.length} שחקנים`);
+    }
+  }
+
+  // ---------- timers ----------
+  setTimer(name, ms, fn) { this.clearTimer(name); this.timers[name] = setTimeout(() => { delete this.timers[name]; fn(); }, ms); }
+  clearTimer(name) { if (this.timers[name]) { clearTimeout(this.timers[name]); delete this.timers[name]; } }
+  clearAll() { Object.keys(this.timers).forEach((n) => this.clearTimer(n)); }
+  changed() { this.version++; this.hooks.onChange && this.hooks.onChange(); }
+  say(text, kind = 'info') { this.banner = { id: ++this.bannerId, text, kind }; }
+  toast(pid, text) { this.hooks.onToast && this.hooks.onToast(pid, text); }
+  alert(pid, kind, text) { this.hooks.onAlert && this.hooks.onAlert(pid, kind, text); }
+
+  // ---------- players ----------
+  byDevice(deviceId) { return this.players.find((p) => p.deviceId === deviceId); }
+  byId(id) { return this.players.find((p) => p.id === id); }
+  get current() { return this.players[this.turn]; }
+  get hostId() { const h = this.players.find((p) => p.connected) || this.players[0]; return h && h.id; }
+
+  async join(deviceId, name) {
+    let p = this.byDevice(deviceId);
+    if (p) {
+      p.connected = true;
+    } else {
+      if (this.players.length >= MAX_PLAYERS) return { error: 'המשחק מלא (עד 8 שחקנים)' };
+      const used = new Set(this.players.map((x) => x.color));
+      const color = COLORS.find((c) => !used.has(c)) || COLORS[this.players.length % COLORS.length];
+      const stored = await this.db.getPlayer(deviceId);
+      p = {
+        id: this.nextPid++, deviceId,
+        name: cleanName(name) || (stored && stored.name) || `שחקן ${this.players.length + 1}`,
+        color, connected: true
+      };
+      resetPlayer(p);
+      this.players.push(p);
+    }
+    if (this.phase === 'paused') this.beginTurn();
+    this.changed();
+    return { player: p };
+  }
+
+  setConnected(deviceId, connected) {
+    const p = this.byDevice(deviceId);
+    if (!p || p.connected === connected) return;
+    p.connected = connected;
+    if (this.phase === 'question' && this.q.audience.state === 'open') this.maybeCloseAudience();
+    this.changed();
+  }
+
+  rename(deviceId, name) {
+    const p = this.byDevice(deviceId); const n = cleanName(name);
+    if (!p || !n) return;
+    p.name = n;
+    this.db.upsertPlayer(p.deviceId, p.fingerprint || null, n, p.ua || '');
+    this.changed();
+  }
+
+  // ---------- game flow ----------
+  async start(byPlayerId) {
+    if (this.phase !== 'lobby') return;
+    if (byPlayerId && byPlayerId !== this.hostId) return;
+    this.players = this.players.filter((p) => p.connected);
+    if (!this.players.length) return;
+    this.players.forEach(resetPlayer);
+    this.board = buildBoard(this.players.length);   // אורך הלוח לפי מספר השחקנים
+    this.used = new Set(); this.winnerId = null; this.extraTurn = false; this.dir = 1;
+    this.startedAt = Date.now();
+    this.gameId = await this.db.createGame();
+    this.say(`המשחק מתחיל! ${this.len - 1} משבצות עד הניצחון – בהצלחה`, 'good');
+    this.turn = -1;
+    this.advanceTurnIndex();
+    this.beginTurn(true);
+  }
+
+  advanceTurnIndex() { const n = this.players.length; this.turn = (this.turn + this.dir + n) % n; }
+
+  beginTurn(keepIndex = false) {
+    this.clearAll();
+    this.q = null; this.effect = null; this.dice = null; this.choice = null;
+    if (!keepIndex && !this.extraTurn) this.advanceTurnIndex();
+    this.extraTurn = false;
+    let tries = 0;
+    while (tries++ <= this.players.length * 2) {
+      const p = this.current;
+      if (p.connected && p.skip) {
+        p.skip = false;
+        this.say(`${p.name} מדלג/ת על התור הזה`, 'bad');
+        this.advanceTurnIndex();
+        continue;
+      }
+      if (!p.connected) { this.advanceTurnIndex(); continue; }
+      break;
+    }
+    const p = this.current;
+    if (!p || !p.connected) { this.phase = 'paused'; this.say('ממתינים לשחקנים שיתחברו…'); this.changed(); return; }
+
+    this.dice = [1 + rnd(6), 1 + rnd(6)];
+    this.rollId++;
+    this.phase = 'rolling';
+    this.say(`התור של ${p.name} – הקוביות נזרקות!`);
+    this.persist();
+    this.changed();
+    this.setTimer('roll', T.ROLL, () => this.askQuestion());
+  }
+
+  persist() {
+    if (!this.gameId) return;
+    this.db.saveGame(this.gameId, {
+      board: { len: this.board.len, types: this.board.types, items: this.board.items },
+      players: this.players.map(({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected }) =>
+        ({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected })),
+      turn: this.turn, used: [...this.used], dir: this.dir, startedAt: this.startedAt
+    });
+  }
+
+  askQuestion() {
+    const cp = this.current;
+    if (cp.freePass) {
+      cp.freePass = false;
+      const steps = this.dice[0] + this.dice[1];
+      this.effect = { type: 'surprise', icon: 'fa-ticket', text: `${cp.name} פטור/ה משאלה בתור הזה – מתקדם/ת ${steps} משבצות!` };
+      this.phase = 'effect';
+      this.say(this.effect.text, 'good');
+      this.changed();
+      return this.setTimer('effect', 3000, () => this.moveBy(steps));
+    }
+    if (!this.questions.length) { this.say('אין שאלות במסד!', 'bad'); return this.endTurn(); }
+    let pool = this.questions.filter((x) => !this.used.has(x.id));
+    if (!pool.length) { this.used.clear(); pool = this.questions; }
+    const base = pick(pool);
+    this.used.add(base.id);
+    const order = shuffle([0, 1, 2, 3].slice(0, base.options.length));
+    const options = order.map((i) => base.options[i]);
+    const correct = order.indexOf(0);
+    this.q = {
+      id: base.id, text: base.text, options, correct, hidden: [], chosen: null, revealed: false,
+      deadline: Date.now() + T.ANSWER, pausedRemaining: null,
+      audience: { state: 'none', votes: {}, counts: null, endsAt: 0 },
+      used: { audience: false, fifty: false }
+    };
+    this.phase = 'question';
+    this.say(`${cp.name}, ענו על השאלה כדי להתקדם!`);
+    this.setTimer('answer', T.ANSWER, () => this.resolveAnswer(-1));
+    this.changed();
+  }
+
+  useLifeline(playerId, type) {
+    const p = this.byId(playerId);
+    if (this.phase !== 'question' || !p || p !== this.current) return;
+    const q = this.q;
+    if (q.audience.state === 'open') return this.toast(p.id, 'ההצבעה כבר פתוחה');
+    if (!(p.lifelines[type] > 0)) return this.toast(p.id, 'אין לך עוד גלגל הצלה מהסוג הזה');
+    if (q.used[type]) return this.toast(p.id, 'כבר השתמשת בגלגל הזה בשאלה הזו');
+    if (type === 'audience') {
+      const voters = this.players.filter((x) => x !== p && x.connected);
+      if (!voters.length) return this.toast(p.id, 'אין שחקנים אחרים שיכולים להצביע');
+      p.lifelines.audience--; q.used.audience = true;
+      q.audience = { state: 'open', votes: {}, counts: null, endsAt: Date.now() + T.AUDIENCE };
+      q.pausedRemaining = Math.max(0, q.deadline - Date.now());
+      q.deadline = null;
+      this.clearTimer('answer');
+      this.setTimer('audience', T.AUDIENCE, () => this.closeAudience());
+      this.say(`${p.name} ביקש/ה עזרה מהקהל – כולם מצביעים!`, 'info');
+    } else {
+      p.lifelines.fifty--; q.used.fifty = true;
+      const wrong = q.options.map((_, i) => i).filter((i) => i !== q.correct && !q.hidden.includes(i));
+      q.hidden = q.hidden.concat(shuffle(wrong).slice(0, 2));
+      this.say(`${p.name} השתמש/ה ב-50:50 – נשארו שתי תשובות!`, 'info');
+    }
+    this.changed();
+  }
+
+  vote(playerId, idx) {
+    const p = this.byId(playerId);
+    if (this.phase !== 'question' || !p || p === this.current) return;
+    const a = this.q.audience;
+    if (a.state !== 'open' || !Number.isInteger(idx) || idx < 0 || idx >= this.q.options.length) return;
+    if (this.q.hidden.includes(idx)) return;
+    a.votes[p.id] = idx;
+    this.maybeCloseAudience();
+    this.changed();
+  }
+
+  maybeCloseAudience() {
+    const voters = this.players.filter((x) => x !== this.current && x.connected);
+    if (voters.every((x) => this.q.audience.votes[x.id] !== undefined)) {
+      this.setTimer('audience', 900, () => this.closeAudience());
+    }
+  }
+
+  closeAudience() {
+    const q = this.q;
+    if (this.phase !== 'question' || q.audience.state !== 'open') return;
+    this.clearTimer('audience');
+    const counts = q.options.map(() => 0);
+    Object.values(q.audience.votes).forEach((i) => { counts[i]++; });
+    q.audience.state = 'done'; q.audience.counts = counts;
+    const remaining = Math.max(q.pausedRemaining || 0, 15000);
+    q.deadline = Date.now() + remaining;
+    this.setTimer('answer', remaining, () => this.resolveAnswer(-1));
+    this.say('הקהל הצביע! הנה התוצאות', 'info');
+    this.changed();
+  }
+
+  answer(playerId, idx) {
+    const p = this.byId(playerId);
+    if (this.phase !== 'question' || !p || p !== this.current) return;
+    if (this.q.audience.state === 'open') return;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= this.q.options.length || this.q.hidden.includes(idx)) return;
+    this.resolveAnswer(idx);
+  }
+
+  resolveAnswer(idx) {
+    const q = this.q, p = this.current;
+    this.clearTimer('answer'); this.clearTimer('audience');
+    q.chosen = idx; q.revealed = true; q.deadline = null;
+    const ok = idx === q.correct;
+    this.phase = 'reveal';
+    const steps = this.dice[0] + this.dice[1];
+    if (idx === -1) this.say(`נגמר הזמן! התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
+    else if (ok) this.say(`נכון! ${p.name} מתקדם/ת ${steps} משבצות`, 'good');
+    else this.say(`לא נכון… התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
+    this.db.logAnswer(this.gameId, p.deviceId, q.id, idx, ok, q.used);
+    this.changed();
+    this.setTimer('reveal', T.REVEAL, () => (ok ? this.moveBy(steps) : this.endTurn()));
+  }
+
+  moveTo(p, target) {
+    const from = p.pos;
+    p.pos = Math.max(0, Math.min(this.len - 1, target));
+    return Math.abs(p.pos - from);
+  }
+
+  moveBy(steps) {
+    const p = this.current;
+    const dist = this.moveTo(p, p.pos + steps);
+    this.phase = 'moving';
+    this.changed();
+    this.setTimer('move', dist * T.STEP + T.AFTER_MOVE, () => this.landed());
+  }
+
+  landed() {
+    const p = this.current;
+    if (p.pos >= this.len - 1) return this.finish(p);
+    const type = this.board.types[p.pos];
+    if (type === 'surprise') return this.offerSurprise();
+    if (type === 'trap') return this.runEffect('trap', this.makeTrap(p));
+    const item = this.board.items[p.pos];
+    if (item && !p.collected.includes(p.pos)) return this.collect(p, item);
+    this.endTurn();
+  }
+
+  // ---- אלמנטי חנוכה: 3 אלמנטים = גלגל הצלה חדש ----
+  collect(p, key) {
+    const el = ELEMENTS[key];
+    const n = p.elements + 1;
+    let text = `${p.name} אסף/ה ${el.icon} ${el.name}! (${Math.min(n, ELEMENTS_FOR_REWARD)}/${ELEMENTS_FOR_REWARD})`;
+    let reward = null;
+    if (n >= ELEMENTS_FOR_REWARD) {
+      if (lifelineTotal(p) >= MAX_LIFELINES) text += ` – ${p.name} כבר מחזיק/ה ${MAX_LIFELINES} גלגלי הצלה, אין מקום לעוד`;
+      else { reward = pick(['audience', 'fifty']); text += ` – גלגל הצלה חדש: ${reward === 'audience' ? 'שאל את הקהל' : '50:50'}!`; }
+    }
+    this.runEffect('collect', {
+      icon: el.icon, text,
+      apply: () => {
+        p.collected.push(p.pos);
+        p.elements = n >= ELEMENTS_FOR_REWARD ? 0 : n;
+        if (reward) {
+          p.lifelines[reward]++;
+          this.alert(p.id, 'surprise', `קיבלת גלגל הצלה חדש: ${reward === 'audience' ? 'שאל את הקהל' : '50:50'}!`);
+        }
+        return 0;
+      }
+    });
+  }
+
+  // ---- הפתעה: השחקן בוחר בטלפון מה לממש ----
+  offerSurprise() {
+    const p = this.current;
+    const others = this.players.filter((x) => x !== p);
+    this.phase = 'choose';
+    this.choice = { deadline: Date.now() + T.CHOOSE, targets: others.map((x) => x.id), canReverse: this.players.length > 1 };
+    this.effect = null;
+    this.say(`${p.name} נחת/ה על הפתעה ובוחר/ת מה לעשות!`, 'good');
+    this.alert(p.id, 'surprise', 'נחתת על הפתעה! בחר/י מה לממש');
+    this.setTimer('choose', T.CHOOSE, () => {
+      const opts = [2, 3];
+      if (this.choice.targets.length) opts.push(1);
+      if (this.choice.canReverse) opts.push(4);
+      const opt = pick(opts);
+      this.surprise(p.id, opt, opt === 1 ? pick(this.choice.targets) : null, true);
+    });
+    this.changed();
+  }
+
+  surprise(playerId, opt, targetId, auto = false) {
+    const p = this.current;
+    if (this.phase !== 'choose' || !p || p.id !== playerId) return;
+    let fx;
+    const pre = auto ? 'הזמן נגמר – נבחר אוטומטית: ' : '';
+    if (opt === 1) {
+      const t = this.byId(targetId);
+      if (!t || t === p) return;
+      fx = { icon: 'fa-road-barrier', text: `${pre}${p.name} שם/ה מכשול ל${t.name} – התור הבא של ${t.name} ידולג!`,
+        apply: () => { t.skip = true; this.alert(t.id, 'skip', `${p.name} שם/ה לך מכשול! התור הבא שלך ידולג`); return 0; } };
+    } else if (opt === 2) {
+      fx = { icon: 'fa-rocket', text: `${pre}${p.name} קופץ/ת 5 משבצות קדימה!`, apply: () => this.moveTo(p, p.pos + 5) };
+    } else if (opt === 3) {
+      fx = { icon: 'fa-ticket', text: `${pre}${p.name} קיבל/ה פטור משאלה בתור הבא!`, apply: () => { p.freePass = true; return 0; } };
+    } else if (opt === 4) {
+      if (this.players.length < 2) return;
+      fx = { icon: 'fa-repeat', text: `${pre}${p.name} הופך/ת את סדר התורות! (בלי תור נוסף)`, apply: () => { this.dir = -this.dir; return 0; } };
+    } else return;
+    this.clearTimer('choose');
+    this.choice = null;
+    this.runEffect('surprise', fx);
+  }
+
+  runEffect(type, fx) {
+    const p = this.current;
+    this.effect = { type, icon: fx.icon, text: fx.text };
+    this.phase = 'effect';
+    this.say(fx.text, type === 'trap' ? 'bad' : 'good');
+    this.changed();
+    this.setTimer('effect', T.EFFECT, () => {
+      const dist = fx.apply();
+      this.phase = 'moving';
+      this.changed();
+      this.setTimer('move', dist * T.STEP + (dist ? T.AFTER_MOVE : 300), () => {
+        if (p.pos >= this.len - 1) return this.finish(p);
+        this.endTurn();
+      });
+    });
+  }
+
+  makeTrap(p) {
+    const options = [
+      { icon: 'fa-paw', text: `מלכודת! הפילים היווניים דוחפים את ${p.name} 3 משבצות אחורה`, apply: () => this.moveTo(p, p.pos - 3) },
+      { icon: 'fa-angles-down', text: `מלכודת עמוקה! ${p.name} נופל/ת 5 משבצות אחורה`, apply: () => this.moveTo(p, p.pos - 5) },
+      { icon: 'fa-cookie', text: `נתקעת בסופגנייה! ${p.name} מדלג/ת על התור הבא`, apply: () => { p.skip = true; this.alert(p.id, 'skip', 'נתקעת בסופגנייה – התור הבא שלך ידולג'); return 0; } }
+    ];
+    return pick(options);
+  }
+
+  endTurn() {
+    this.clearAll();
+    this.persist();
+    this.beginTurn();
+  }
+
+  finish(winner) {
+    this.clearAll();
+    this.phase = 'finished';
+    this.winnerId = winner.id;
+    const mins = this.startedAt ? Math.round((Date.now() - this.startedAt) / 60000) : 0;
+    this.say(`${winner.name} ניצח/ה במשחק! (${mins} דקות)`, 'good');
+    this.db.finishGame(this.gameId, winner.deviceId, this.players.map((x) => x.deviceId));
+    this.changed();
+  }
+
+  restart(byPlayerId) {
+    if (byPlayerId && byPlayerId !== this.hostId) return;
+    this.clearAll();
+    this.players = this.players.filter((p) => p.connected);
+    this.players.forEach(resetPlayer);
+    this.board = buildBoard(Math.max(2, this.players.length));
+    this.phase = 'lobby'; this.q = null; this.dice = null; this.effect = null; this.choice = null;
+    this.winnerId = null; this.gameId = null; this.turn = 0; this.extraTurn = false; this.dir = 1;
+    this.say('משחק חדש! אפשר להצטרף ולסרוק את הקוד');
+    this.changed();
+  }
+
+  // ---------- public view ----------
+  view() {
+    const q = this.q;
+    let question = null;
+    if (q) {
+      const a = q.audience;
+      const voters = this.players.filter((x) => x !== this.current && x.connected);
+      question = {
+        id: q.id, text: q.text, options: q.options, hidden: q.hidden,
+        deadline: q.deadline, revealed: q.revealed, chosen: q.chosen,
+        correct: q.revealed ? q.correct : null,
+        used: q.used,
+        audience: {
+          state: a.state, endsAt: a.endsAt, counts: a.counts,
+          voted: Object.keys(a.votes).length, eligible: voters.length
+        }
+      };
+    }
+    const cur = this.current;
+    const b = this.board;
+    return {
+      v: this.version, phase: this.phase, now: Date.now(),
+      board: { id: b.id, len: b.len, types: b.types.map((t) => typeChars[t]).join(''), items: b.items },
+      maxLifelines: MAX_LIFELINES, elementsNeeded: ELEMENTS_FOR_REWARD,
+      players: this.players.map((p) => ({
+        id: p.id, name: p.name, color: p.color, pos: p.pos, connected: p.connected,
+        skip: p.skip, freePass: !!p.freePass, elements: p.elements, lifelines: p.lifelines
+      })),
+      turnPlayerId: cur && this.phase !== 'lobby' ? cur.id : null,
+      hostId: this.hostId,
+      dice: this.phase === 'lobby' ? null : this.dice, rollId: this.rollId,
+      question, effect: this.effect, banner: this.banner, dir: this.dir,
+      choice: this.phase === 'choose' && this.choice ? this.choice : null,
+      startedAt: this.startedAt, winnerId: this.winnerId
+    };
+  }
+
+  myVote(playerId) {
+    return this.q && this.q.audience.votes[playerId] !== undefined ? this.q.audience.votes[playerId] : null;
+  }
+}
+
+module.exports = { Game, buildBoard, boardLength, ELEMENTS, MAX_PLAYERS, MAX_LIFELINES, cleanName };

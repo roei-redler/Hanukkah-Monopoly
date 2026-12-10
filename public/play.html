@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b1d4a">
+<title>מונופול חנוכה</title>
+<link rel="stylesheet" href="/vendor/fa/css/fontawesome.min.css">
+<link rel="stylesheet" href="/vendor/fa/css/solid.min.css">
+<link rel="stylesheet" href="/play.css">
+</head>
+<body>
+<header id="bar">
+  <span id="dot"></span>
+  <button id="nameBtn" type="button"><span id="nameTxt">…</span> <i class="fa-solid fa-pen"></i></button>
+  <span id="conn" class="off"><i class="fa-solid fa-circle"></i></span>
+</header>
+<main id="app"><div class="center"><div class="spin"><i class="fa-solid fa-menorah"></i></div><p>מתחבר…</p></div></main>
+<div id="toast"></div>
+<div id="nameDlg" class="hidden">
+  <form id="nameForm">
+    <label for="nameInput">איך קוראים לך?</label>
+    <input id="nameInput" maxlength="16" autocomplete="off" enterkeyhint="done">
+    <div class="row"><button type="submit" class="btn gold">שמירה</button><button type="button" id="nameCancel" class="btn">ביטול</button></div>
+  </form>
+</div>
+<script src="/play.js"></script>
+</body>
+</html>

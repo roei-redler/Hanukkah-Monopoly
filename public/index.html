@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מונופול חנוכה – מסך המשחק</title>
+<link rel="stylesheet" href="/vendor/fa/css/fontawesome.min.css">
+<link rel="stylesheet" href="/vendor/fa/css/solid.min.css">
+<link rel="stylesheet" href="/tv.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<header id="top">
+  <div id="logo"><i class="fa-solid fa-menorah"></i> מונופול חנוכה</div>
+  <div id="banner" class="info"></div>
+</header>
+
+<aside id="players"></aside>
+
+<div id="diceChip" class="hidden"></div>
+<div id="stepChip" class="hidden"></div>
+
+<section id="lobby" class="overlay">
+  <div class="lobby-card">
+    <div class="lobby-text">
+      <h1><i class="fa-solid fa-menorah"></i> מונופול חנוכה</h1>
+      <p class="sub">סרקו את הקוד עם הטלפון כדי להצטרף למשחק</p>
+      <div id="joinUrl" dir="ltr"></div>
+      <div id="lobbyPlayers"></div>
+      <p id="lobbyHint" class="hint">ממתינים לשחקנים…</p>
+      <button id="startBtn" class="big-btn">התחלת משחק <i class="fa-solid fa-play fa-flip-horizontal"></i></button>
+    </div>
+    <div id="qrBig" class="qr"></div>
+  </div>
+</section>
+
+<section id="question" class="hidden">
+  <div class="q-head">
+    <div id="qWho"></div>
+    <div id="qTimer"><div id="qTimerBar"></div><span id="qTimerNum"></span></div>
+  </div>
+  <div id="qText"></div>
+  <div id="qOptions"></div>
+  <div id="qStatus"></div>
+</section>
+
+<section id="effect" class="hidden"><div id="effectIcon"></div><div id="effectText"></div><div id="effectSub"></div></section>
+
+<section id="winner" class="overlay hidden">
+  <div class="win-card">
+    <div class="trophy"><i class="fa-solid fa-trophy"></i></div>
+    <h1 id="winName"></h1>
+    <p>ניצח/ה במשחק!</p>
+    <ol id="winBoard"></ol>
+    <button id="againBtn" class="big-btn">משחק חדש</button>
+    <p class="hint" id="againHint"></p>
+  </div>
+</section>
+
+<div id="miniQr" class="qr hidden"><div id="miniQrImg"></div><span><i class="fa-solid fa-qrcode"></i> סרקו כדי לחזור למשחק</span></div>
+<div id="conn" class="hidden">מתחבר מחדש…</div>
+
+<script type="module" src="/tv.js"></script>
+</body>
+</html>

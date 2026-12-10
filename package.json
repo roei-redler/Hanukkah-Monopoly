@@ -1,0 +1,25 @@
+{
+  "name": "hanukkah-monopoly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "משחק מונופול חנוכה תלת-מימדי עם שאלות אמריקאיות",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@fortawesome/fontawesome-free": "^7.3.1",
+    "pg-mem": "^3.0.5",
+    "three": "^0.170.0"
+  }
+}

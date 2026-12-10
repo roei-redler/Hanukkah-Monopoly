@@ -1,0 +1,30 @@
+# Coolify: Docker Compose build pack. האתר (app) + מסד נתונים (db) ביחד.
+# הדומיין ל-app מוגדר ב-Coolify (SERVICE_FQDN_APP_3000 מקצה/מאפשר דומיין עם HTTPS אוטומטי).
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      - SERVICE_FQDN_APP_3000
+      - PORT=3000
+      - GAME_MINUTES=${GAME_MINUTES:-30}
+      - DATABASE_URL=postgres://monopoly:${SERVICE_PASSWORD_POSTGRES}@db:5432/monopoly
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=monopoly
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
+      - POSTGRES_DB=monopoly
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U monopoly -d monopoly"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  pgdata:

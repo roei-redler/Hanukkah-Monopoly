@@ -1,0 +1,245 @@
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;          // אייקון Font Awesome
+  const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                                 // מספרים/שברים בתוך טקסט RTL
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const LETTERS = ['א', 'ב', 'ג', 'ד'], LCOL = ['#3b82f6', '#ef4444', '#22a35a', '#d99a00'];
+
+  // ---------- זיהוי מכשיר ----------
+  function randomId() {
+    const a = new Uint8Array(18); crypto.getRandomValues(a);
+    return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* מצב פרטי */ } }
+  function cookie(k, v) {
+    if (v === undefined) { const m = document.cookie.match(new RegExp('(?:^|; )' + k + '=([^;]*)')); return m ? m[1] : null; }
+    document.cookie = `${k}=${v}; max-age=31536000; path=/; SameSite=Lax`;
+  }
+  let deviceId = store('hm_device') || cookie('hm_device');
+  if (!deviceId || !/^[A-Za-z0-9_-]{16,64}$/.test(deviceId)) deviceId = randomId();
+  store('hm_device', deviceId); cookie('hm_device', deviceId);
+
+  // "טביעת אצבע" קלה של המכשיר – נשמרת בשרת לצד המזהה הקבוע
+  function fingerprint() {
+    const parts = [navigator.userAgent, navigator.platform, navigator.language, screen.width + 'x' + screen.height, screen.colorDepth,
+      devicePixelRatio, navigator.hardwareConcurrency, navigator.maxTouchPoints, Intl.DateTimeFormat().resolvedOptions().timeZone].join('|');
+    let h = 2166136261;
+    for (let i = 0; i < parts.length; i++) { h ^= parts.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(16);
+  }
+  const fp = fingerprint();
+
+  // ---------- צלילים ----------
+  let ac = null;
+  function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { /* */ } } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
+  addEventListener('pointerdown', audio, { passive: true });
+  function tone(freq, start, dur, type = 'sine', vol = .25) {
+    const a = audio(); if (!a) return;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, a.currentTime + start);
+    g.gain.setValueAtTime(0.0001, a.currentTime + start);
+    g.gain.exponentialRampToValueAtTime(vol, a.currentTime + start + .03);
+    g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + start + dur);
+    o.connect(g); g.connect(a.destination); o.start(a.currentTime + start); o.stop(a.currentTime + start + dur + .05);
+  }
+  const sadSound = () => { [392, 349, 311, 233].forEach((f, i) => tone(f, i * .28, .4, 'sawtooth', .22)); tone(110, 1.1, .9, 'sawtooth', .2); };
+  const happySound = () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .1, .25, 'triangle', .22));
+  const myTurnSound = () => { tone(660, 0, .15, 'triangle'); tone(880, .15, .25, 'triangle'); };
+  const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* */ } };
+
+  // ---------- חיבור ----------
+  let ws, S = null, you = null, myVote = null, offset = 0, joined = false, wantJoin = false, peekInfo = null, retry = 0;
+  let reconnectT = null, pickingTarget = false, lastPhaseKey = '', myNameLocal = store('hm_name') || '';
+  const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+  const join = () => { joined = true; send({ t: 'hello', role: 'player', deviceId, fp, name: myNameLocal || undefined }); };
+
+  function connect() {
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws.onopen = () => {
+      $('conn').classList.remove('off'); retry = 0;
+      if (joined) join();                // חיבור מחדש באותו דף – ממשיכים אוטומטית
+      else send({ t: 'peek', deviceId });
+    };
+    ws.onclose = () => { $('conn').classList.add('off'); clearTimeout(reconnectT); reconnectT = setTimeout(connect, Math.min(4000, 700 + retry++ * 500)); };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.t === 'peek') return onPeek(m);
+      if (m.t === 'init') { you = m.you; return; }
+      if (m.t === 'state') { you = m.you ?? you; myVote = m.myVote ?? null; onState(m.s); return; }
+      if (m.t === 'toast') return toast(m.text);
+      if (m.t === 'error') { joined = false; $('app').innerHTML = `<div class="center"><h2>${I('face-frown')}</h2><p>${esc(m.text)}</p></div>`; return; }
+      if (m.t === 'alert') return onAlert(m);
+    };
+  }
+
+  function onPeek(m) {
+    peekInfo = m;
+    if (m.inGame) return renderWelcome();   // משחק בעיצומו – נותנים לבחור להמשיך
+    join();
+  }
+
+  function renderWelcome() {
+    const m = peekInfo;
+    $('app').innerHTML = m.known
+      ? `<div class="center"><div style="font-size:64px">${I('menorah')}</div><h2>ברוך שובך, ${esc(m.name)}!</h2>
+         <p class="muted">המשחק עדיין נמשך. אתה/את במשבצת ${L(m.pos)}.</p>
+         <button class="btn gold" id="goBtn">${I('play', 'fa-flip-horizontal')} המשך מהיכן שעצרת</button></div>`
+      : `<div class="center"><div style="font-size:64px">${I('menorah')}</div><h2>משחק כבר מתקיים</h2>
+         <p class="muted">אפשר להצטרף כשחקן חדש – תתחילו מתחילת הלוח.</p>
+         <button class="btn gold" id="goBtn">הצטרפות למשחק</button></div>`;
+    $('goBtn').onclick = () => { audio(); join(); };
+  }
+
+  // ---------- התראות ----------
+  let toastT;
+  function toast(text, ms = 2800, icon) { const t = $('toast'); t.innerHTML = (icon ? I(icon) + ' ' : '') + esc(text); t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+  function onAlert(m) {
+    if (m.kind === 'skip') { sadSound(); buzz([300, 100, 300, 100, 500]); toast(m.text, 5000, 'skull-crossbones'); }
+    else if (m.kind === 'surprise') { happySound(); buzz([100, 50, 100]); toast(m.text, 3500, 'gift'); }
+  }
+
+  // ---------- מצב ----------
+  function onState(s) {
+    const prev = S; S = s; offset = s.now - Date.now();
+    const me = s.players.find((p) => p.id === you);
+    if (me) { $('nameTxt').textContent = me.name; $('dot').style.background = me.color; store('hm_name', me.name); myNameLocal = me.name; }
+    const key = s.phase + ':' + s.turnPlayerId + ':' + (s.question ? s.question.id : '') + ':' + s.rollId;
+    if (key !== lastPhaseKey) { pickingTarget = false; lastPhaseKey = key; }
+    if (me && s.turnPlayerId === you && s.phase === 'rolling' && (!prev || prev.rollId !== s.rollId)) { myTurnSound(); buzz(250); }
+    render();
+  }
+
+  function render() {
+    const s = S, app = $('app');
+    if (!s) return;
+    const me = s.players.find((p) => p.id === you);
+    if (!me) return;
+    const mine = s.turnPlayerId === you;
+    const cur = s.players.find((p) => p.id === s.turnPlayerId);
+    let h = '';
+    const banner = s.banner ? `<div class="bn ${s.banner.kind}">${esc(s.banner.text)}</div>` : '';
+
+    if (s.phase === 'lobby') {
+      const host = s.hostId === you;
+      h = `<div class="card"><h2>${I('hand')} ברוכים הבאים!</h2><p class="muted" style="margin:6px 0 10px">השם שלך מופיע למעלה – לחצו עליו כדי לשנות.</p>
+        <div class="list">${s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.id === s.hostId ? ' ' + I('crown') : ''}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
+        ${host ? `<button class="btn gold" id="startBtn">התחלת משחק ${I('play', 'fa-flip-horizontal')}</button><p class="muted" style="text-align:center">את/ה המארח/ת ${I('crown')} – התחילו כשכולם הצטרפו</p>`
+          : `<div class="bn">ממתינים שהמארח/ת יתחיל/ה את המשחק…</div>`}`;
+    } else if (s.phase === 'finished') {
+      const w = s.players.find((p) => p.id === s.winnerId);
+      h = `<div class="center"><div style="font-size:80px">${I('trophy')}</div><h2>${w ? esc(w.name) : ''} ניצח/ה!</h2>
+        ${w && w.id === you ? '<p>כל הכבוד!</p>' : '<p class="muted">בהצלחה בפעם הבאה…</p>'}</div>
+        ${s.hostId === you ? '<button class="btn gold" id="againBtn">משחק חדש</button>' : '<div class="bn">המארח/ת יתחיל/ה משחק חדש בקרוב (או שהמסך הגדול יעשה זאת אוטומטית)</div>'}`;
+    } else if (s.phase === 'paused') {
+      h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
+    } else {
+      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
+    }
+    app.innerHTML = h;
+    wire();
+  }
+
+  function statusBox(me, mine, cur) {
+    const s = S;
+    if (mine && s.phase === 'rolling') return `<div class="turnbox">${I('dice')} התור שלך! הקוביות נזרקות…</div>`;
+    if (mine && s.phase === 'question') return `<div class="turnbox">התור שלך – ענו נכון כדי להתקדם!</div>`;
+    if (!mine && cur) return `<div class="bn">התור של <b>${esc(cur.name)}</b></div>`;
+    return '';
+  }
+
+  function body(me, mine, cur) {
+    const s = S, q = s.question;
+    if (s.phase === 'rolling' && s.dice) return `<div class="dice">${I('dice')} ${L(s.dice[0] + ' + ' + s.dice[1] + ' = ' + (s.dice[0] + s.dice[1]))}</div>`;
+    if (s.phase === 'choose') return chooseUi(me, mine, cur);
+    if (s.phase === 'effect' && s.effect) return `<div class="card center" style="font-size:20px"><div style="font-size:56px">${I(s.effect.icon.replace(/^fa-/, ''))}</div>${esc(s.effect.text)}</div>`;
+    if (!q || !['question', 'reveal'].includes(s.phase)) return '';
+    const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;
+    const canAnswer = mine && s.phase === 'question' && a.state !== 'open';
+    const canVote = !mine && s.phase === 'question' && a.state === 'open' && myVote === null;
+    let h = `<div class="timer"><div id="tbar"></div></div><div class="q">${esc(q.text)}</div>`;
+    if (!mine && a.state === 'open') h += `<div class="bn">${I('users')} ${esc(cur.name)} ביקש/ה עזרה – ${myVote === null ? 'מה לדעתך התשובה הנכונה?' : 'ההצבעה שלך נקלטה ' + I('check')}</div>`;
+    if (mine && a.state === 'open') h += `<div class="bn">${I('users')} הקהל מצביע… ${L(a.voted + '/' + a.eligible)}</div>`;
+    h += '<div class="opts">' + q.options.map((o, i) => {
+      let cls = q.hidden.includes(i) ? ' hide' : '';
+      if (q.revealed) { if (i === q.correct) cls += ' right'; else if (i === q.chosen) cls += ' wrong'; }
+      if (myVote === i && !mine) cls += ' sel';
+      const pct = total ? Math.round(a.counts[i] / total * 100) : 0;
+      const dis = !(canAnswer || canVote) || q.hidden.includes(i);
+      return `<button class="opt${cls}" data-i="${i}" ${dis ? 'disabled' : ''}><div class="bar" style="width:${a.counts ? pct : 0}%"></div>
+        <span class="letter" style="background:${LCOL[i]}">${LETTERS[i]}</span><span class="t">${esc(o)}</span>${a.counts ? `<span class="n">${a.counts[i]} (${pct}%)</span>` : ''}</button>`;
+    }).join('') + '</div>';
+    if (mine && s.phase === 'question') {
+      h += `<div class="ll"><button class="btn" data-ll="audience" ${!(me.lifelines.audience > 0) || a.state === 'open' || q.used.audience ? 'disabled' : ''}>${I('users')} שאל את הקהל ${L('(' + me.lifelines.audience + ')')}</button>
+        <button class="btn" data-ll="fifty" ${!(me.lifelines.fifty > 0) || a.state === 'open' || q.used.fifty ? 'disabled' : ''}>${I('scissors')} 50:50 ${L('(' + me.lifelines.fifty + ')')}</button></div>`;
+    }
+    return h;
+  }
+
+  function chooseUi(me, mine, cur) {
+    const c = S.choice;
+    if (!mine) return `<div class="card center"><div style="font-size:56px">${I('gift')}</div>${esc(cur.name)} נחת/ה על משבצת הפתעה ובוחר/ת מה לעשות…</div>`;
+    if (pickingTarget) {
+      return `<div class="card"><h2 style="margin-bottom:10px">${I('road-barrier')} על מי להטיל מכשול?</h2><p class="muted" style="margin-bottom:10px">התור הבא של השחקן שתבחרו ידולג.</p>
+        <div class="opts">${S.players.filter((p) => p.id !== you).map((p) => `<button class="opt" data-target="${p.id}"><span class="letter" style="background:${p.color}"></span><span class="t">${esc(p.name)}</span></button>`).join('')}</div>
+        <button class="btn" id="backBtn" style="margin-top:10px">חזרה</button></div><div class="timer"><div id="tbar"></div></div>`;
+    }
+    const opt = (n, icon, title, desc, off) => `<button class="opt" data-sp="${n}" ${off ? 'disabled' : ''}><span style="font-size:28px;z-index:1;width:40px;text-align:center">${I(icon)}</span><span class="t"><b>${title}</b><br><small>${desc}</small></span></button>`;
+    return `<div class="turnbox">${I('gift')} הפתעה! בחרו מה לממש</div><div class="opts">
+      ${opt(1, 'road-barrier', 'מכשול לשחקן אחר', 'התור הבא שלו ידולג (הוא יקבל הודעה)', !c.targets.length)}
+      ${opt(2, 'rocket', 'קפיצה 5 משבצות קדימה', 'מתקדמים מיד', false)}
+      ${opt(3, 'ticket', 'פטור משאלה בתור הבא', 'בתור הבא מתקדמים בלי לענות', false)}
+      ${opt(4, 'repeat', 'היפוך סדר התורות', 'בלי תור נוסף – התור עובר לשחקן הקודם', !c.canReverse)}
+    </div><div class="timer"><div id="tbar"></div></div>`;
+  }
+
+  function wire() {
+    const b = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+    b('startBtn', () => send({ t: 'start' }));
+    b('againBtn', () => send({ t: 'restart' }));
+    b('backBtn', () => { pickingTarget = false; render(); });
+    document.querySelectorAll('.opt[data-i]').forEach((e) => e.onclick = () => {
+      const i = +e.dataset.i;
+      if (S.turnPlayerId === you) send({ t: 'answer', i }); else { myVote = i; send({ t: 'vote', i }); render(); }
+      buzz(30);
+    });
+    document.querySelectorAll('[data-ll]').forEach((e) => e.onclick = () => send({ t: 'lifeline', type: e.dataset.ll }));
+    document.querySelectorAll('[data-sp]').forEach((e) => e.onclick = () => {
+      const n = +e.dataset.sp;
+      if (n === 1) { pickingTarget = true; render(); } else send({ t: 'surprise', opt: n });
+    });
+    document.querySelectorAll('[data-target]').forEach((e) => e.onclick = () => send({ t: 'surprise', opt: 1, target: +e.dataset.target }));
+  }
+
+  // טיימר
+  setInterval(() => {
+    const bar = $('tbar'); if (!bar || !S) return;
+    const now = Date.now() + offset; let frac = 1;
+    if (S.phase === 'question' && S.question) {
+      const a = S.question.audience;
+      if (a.state === 'open') frac = Math.max(0, a.endsAt - now) / 15000;
+      else if (S.question.deadline) frac = Math.max(0, S.question.deadline - now) / 30000;
+    } else if (S.phase === 'choose' && S.choice) frac = Math.max(0, S.choice.deadline - now) / 25000;
+    bar.style.transform = `scaleX(${Math.min(1, frac)})`;
+  }, 250);
+
+  // ---------- שינוי שם ----------
+  $('nameBtn').onclick = () => {
+    const me = S && S.players.find((p) => p.id === you);
+    if (!me) return;
+    $('nameInput').value = me.name; $('nameDlg').classList.remove('hidden'); setTimeout(() => { $('nameInput').focus(); $('nameInput').select(); }, 50);
+  };
+  $('nameCancel').onclick = () => $('nameDlg').classList.add('hidden');
+  $('nameForm').onsubmit = (e) => {
+    e.preventDefault();
+    const v = $('nameInput').value.trim();
+    if (v) { send({ t: 'rename', name: v }); myNameLocal = v; store('hm_name', v); }
+    $('nameDlg').classList.add('hidden');
+  };
+
+  // חזרה לדף אחרי מעבר לאפליקציה אחרת/נעילת מסך
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && (!ws || ws.readyState > 1)) { clearTimeout(reconnectT); connect(); }
+  });
+  connect();
+})();

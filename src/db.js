@@ -1,0 +1,133 @@
+// שכבת מסד הנתונים (PostgreSQL). אם DATABASE_URL לא מוגדר – המשחק עובד בזיכרון בלבד.
+const crypto = require('crypto');
+const SEED = require('./questions');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS questions (
+  id SERIAL PRIMARY KEY,
+  hash TEXT UNIQUE NOT NULL,
+  text TEXT NOT NULL,
+  options JSONB NOT NULL,          -- האפשרות הראשונה היא הנכונה
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE TABLE IF NOT EXISTS players (
+  device_id TEXT PRIMARY KEY,
+  fingerprint TEXT,
+  name TEXT NOT NULL,
+  user_agent TEXT,
+  first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+  games_played INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS games (
+  id SERIAL PRIMARY KEY,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  winner_device_id TEXT,
+  state JSONB
+);
+CREATE TABLE IF NOT EXISTS answer_log (
+  id SERIAL PRIMARY KEY,
+  game_id INTEGER,
+  device_id TEXT,
+  question_id INTEGER,
+  chosen INTEGER,
+  correct BOOLEAN,
+  lifelines JSONB,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`;
+
+const hashOf = (text) => crypto.createHash('sha1').update(text).digest('hex');
+
+async function createDb(poolOverride) {
+  let pool = poolOverride;
+  if (!pool && process.env.DATABASE_URL) {
+    const { Pool } = require('pg');
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+  }
+  if (!pool) {
+    console.warn('[db] DATABASE_URL לא מוגדר – עובד בזיכרון בלבד (ללא שמירה)');
+    return memoryDb();
+  }
+
+  // המתנה קצרה למסד בעליית הקונטיינרים
+  for (let i = 0; ; i++) {
+    try { await pool.query('SELECT 1'); break; }
+    catch (e) {
+      if (i >= 30) throw e;
+      console.log('[db] ממתין למסד הנתונים...', e.code || e.message);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  await pool.query(SCHEMA);
+  for (const [text, options] of SEED) {
+    await pool.query(
+      'INSERT INTO questions(hash,text,options) VALUES($1,$2,$3) ON CONFLICT (hash) DO NOTHING',
+      [hashOf(text), text, JSON.stringify(options)]
+    );
+  }
+  console.log('[db] מחובר ומוכן');
+
+  const safe = (label, fn) => async (...a) => {
+    try { return await fn(...a); } catch (e) { console.error(`[db] ${label}:`, e.message); }
+  };
+
+  return {
+    persistent: true,
+    loadQuestions: async () => {
+      const { rows } = await pool.query('SELECT id,text,options FROM questions WHERE active ORDER BY id');
+      return rows.map((r) => ({ id: r.id, text: r.text, options: r.options }));
+    },
+    upsertPlayer: safe('upsertPlayer', (deviceId, fp, name, ua) => pool.query(
+      `INSERT INTO players(device_id,fingerprint,name,user_agent) VALUES($1,$2,$3,$4)
+       ON CONFLICT (device_id) DO UPDATE SET fingerprint=$2, name=$3, user_agent=$4, last_seen=now()`,
+      [deviceId, fp, name, String(ua || '').slice(0, 300)])),
+    getPlayer: safe('getPlayer', async (deviceId) => {
+      const { rows } = await pool.query('SELECT name FROM players WHERE device_id=$1', [deviceId]);
+      return rows[0] || null;
+    }),
+    createGame: safe('createGame', async () => {
+      const { rows } = await pool.query('INSERT INTO games(started_at) VALUES (now()) RETURNING id');
+      return rows[0].id;
+    }),
+    saveGame: safe('saveGame', (id, state) => pool.query('UPDATE games SET state=$2 WHERE id=$1', [id, JSON.stringify(state)])),
+    finishGame: safe('finishGame', async (id, winnerDeviceId, deviceIds) => {
+      await pool.query('UPDATE games SET finished_at=now(), winner_device_id=$2 WHERE id=$1', [id, winnerDeviceId]);
+      for (const d of deviceIds) {
+        await pool.query('UPDATE players SET games_played=games_played+1, wins=wins+$2 WHERE device_id=$1',
+          [d, d === winnerDeviceId ? 1 : 0]);
+      }
+    }),
+    logAnswer: safe('logAnswer', (gameId, deviceId, qid, chosen, correct, lifelines) => pool.query(
+      'INSERT INTO answer_log(game_id,device_id,question_id,chosen,correct,lifelines) VALUES($1,$2,$3,$4,$5,$6)',
+      [gameId, deviceId, qid, chosen, correct, JSON.stringify(lifelines)])),
+    loadLastOpenGame: safe('loadLastOpenGame', async () => {
+      const { rows } = await pool.query(
+        `SELECT id,state FROM games WHERE finished_at IS NULL AND state IS NOT NULL
+         AND started_at > now() - interval '12 hours' ORDER BY id DESC LIMIT 1`);
+      return rows[0] || null;
+    }),
+    close: () => pool.end()
+  };
+}
+
+function memoryDb() {
+  const players = new Map();
+  let gid = 0;
+  return {
+    persistent: false,
+    loadQuestions: async () => SEED.map(([text, options], i) => ({ id: i + 1, text, options })),
+    upsertPlayer: async (d, fp, name) => { players.set(d, { name }); },
+    getPlayer: async (d) => players.get(d) || null,
+    createGame: async () => ++gid,
+    saveGame: async () => {},
+    finishGame: async () => {},
+    logAnswer: async () => {},
+    loadLastOpenGame: async () => null,
+    close: async () => {}
+  };
+}
+
+module.exports = { createDb };
