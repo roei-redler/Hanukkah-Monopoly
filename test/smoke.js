@@ -24,9 +24,9 @@ function client(port, role, deviceId) {
   });
   c.send = (o) => c.ws.send(JSON.stringify(o));
   c.ready = new Promise((r) => c.ws.on('open', r)).then(() => {
-    if (role === 'tv') c.send({ t: 'hello', role: 'tv', w: 1920, h: 1080 });
+    if (role === 'tv') c.send({ t: 'hello', role: 'tv', sw: 1920, sh: 1080, w: 1280, h: 600 });
     else if (role === 'peek-only') { /* manual */ }
-    else if (role === 'tv-small') c.send({ t: 'hello', role: 'tv', w: 390, h: 800 });
+    else if (role === 'tv-small') c.send({ t: 'hello', role: 'tv', sw: 390, sh: 844, w: 390, h: 700 });
     else c.send({ t: 'hello', role: 'player', deviceId, fp: 'fp-' + deviceId.slice(0, 4), name: 'P-' + deviceId.slice(0, 3) });
   });
   return c;

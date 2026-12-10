@@ -1,5 +1,9 @@
 (() => {
   'use strict';
+  // מסך שאינו בגודל טלפון (טלוויזיה/מחשב) הוא מסך המשחק: מעבירים אותו לדף הראשי.
+  // מי שרוצה לשחק מטאבלט/מחשב יכול להוסיף ?force=1 לכתובת.
+  const isPhone = Math.min(screen.width, screen.height) < 540 || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
+  if (!isPhone && !/[?&]force=1/.test(location.search)) { location.replace('/'); return; }
   const $ = (id) => document.getElementById(id);
   const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;          // אייקון Font Awesome
   const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                                 // מספרים/שברים בתוך טקסט RTL

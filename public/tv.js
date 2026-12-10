@@ -5,7 +5,8 @@ import * as THREE from '/vendor/three.module.min.js';
 let ws, S = null, clockOffset = 0, joinInfo = null, firstState = true;
 const $ = (id) => document.getElementById(id);
 // מסך קטן/טלפון אינו מסך משחק: מפנים לדף השחקנים
-if (innerWidth < 900 || /Mobi|iPhone|iPod/i.test(navigator.userAgent)) location.replace('/play');
+const SCREEN = { sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight };
+if (Math.min(screen.width, screen.height) < 540 || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent)) location.replace('/play');
 const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייקון Font Awesome
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
 let fontsOk = false;
@@ -13,7 +14,7 @@ const sendWs = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', w: innerWidth, h: innerHeight }); };
+  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', ...SCREEN }); };
   ws.onclose = () => { $('conn').classList.remove('hidden'); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -410,7 +411,7 @@ function resize() {
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 const baseR = () => Math.max(geo.R * 3.2, geo.H * 3.6) * (innerWidth / innerHeight < 1.5 ? 1.2 : 1);
-addEventListener('resize', () => { resize(); sendWs({ t: 'screen', w: innerWidth, h: innerHeight }); }); resize();
+addEventListener('resize', () => { resize(); sendWs({ t: 'screen', sw: screen.width, sh: screen.height, w: innerWidth, h: innerHeight }); }); resize();
 
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;

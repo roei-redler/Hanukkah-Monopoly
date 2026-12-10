@@ -11,12 +11,16 @@ const PORT = Number(process.env.PORT || 3000);
 const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 // זיהוי מסך גדול לפי גודל החלון שהדפדפן מדווח (ולא מכשיר נייד לפי ה-User-Agent)
-const BIG_MIN_WIDTH = 900;
+// הכלל: מסך גדול הוא כל מסך שאינו בגודל טלפון נייד. מודדים לפי גודל המסך הפיזי
+// (ולא גודל החלון), כי חלון דפדפן בטלוויזיה/מחשב יכול להיות קטן או מדווח בפיקסלים שונים.
+// טלפונים: הצלע הקצרה של המסך קטנה מ-540 פיקסלים (CSS), או User-Agent של טלפון.
+const PHONE_MAX_SHORT_SIDE = 540;
 function isBigScreen(m, req) {
-  const w = Number(m.w), h = Number(m.h);
   const ua = String((req && req.headers['user-agent']) || '');
-  if (!(w >= BIG_MIN_WIDTH && h >= 500)) return false;
-  return !/Mobi|iPhone|iPod/i.test(ua);
+  if (/iPhone|iPod|Android.*Mobile/i.test(ua)) return false;
+  const sw = Number(m.sw) || Number(m.w), sh = Number(m.sh) || Number(m.h);
+  if (!(sw > 0 && sh > 0)) return false;
+  return Math.min(sw, sh) >= PHONE_MAX_SHORT_SIDE;
 }
 
 function baseUrl(req) {
