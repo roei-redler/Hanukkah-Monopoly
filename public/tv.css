@@ -158,3 +158,10 @@ i.fa-solid { font-style: normal; }
 .stand.sm th { font-size: 1.6vh; padding: 0 .6vw .2vh; }
 
 .stand.sm tr.first td { font-size: 2.3vh; }
+
+/* מצב צפייה (כשמוגדר מפתח מסך ולא נמסר): בלי כפתורי שליטה */
+body.viewer #startBtn, body.viewer #menuBtn, body.viewer #againBtn { display: none !important; }
+
+#lobbyPlayers .chip { cursor: pointer; }
+#lobbyPlayers .chip.arm { background: #b81f1f; outline: 2px solid #ff9b9b; }
+#lobbyPlayers .chip.arm::after { content: ' – לחצו שוב להסרה'; font-size: .8em; }

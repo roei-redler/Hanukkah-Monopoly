@@ -193,7 +193,9 @@ function client(port, role, deviceId) {
     assert(/src="\/tv\.js\?v=[a-z0-9]+"/.test(html), 'script URL is versioned');
     const build = (html.match(/tv\.js\?v=([a-z0-9]+)/) || [])[1];
     const chk = await fetch(`http://localhost:${port}/check`);
-    assert(chk.status === 200 && /WebSocket/.test(await chk.text()), 'diagnostic page /check is served');
+    assert(chk.status === 200 && /check\.js\?v=/.test(await chk.text()), 'diagnostic page /check is served');
+    const chkJs = await fetch(`http://localhost:${port}/check.js`);
+    assert(/WebSocket/.test(await chkJs.text()), 'diagnostic script is served');
     const js = await fetch(`http://localhost:${port}/tv.js?v=${build}`);
     assert(/no-cache/.test(js.headers.get('cache-control') || ''), 'JS always revalidated');
     console.log('PASS: no stale cache (versioned URLs, no-store HTML) and /check page');

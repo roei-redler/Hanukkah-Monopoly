@@ -10,6 +10,7 @@ services:
       - PORT=3000
       - GAME_MINUTES=${GAME_MINUTES:-40}
       - AVG_ANSWER_SEC=${AVG_ANSWER_SEC:-15}
+      - TV_KEY=${TV_KEY:-}
       - PUBLIC_URL=${PUBLIC_URL:-}
       - DATABASE_URL=postgres://monopoly:${SERVICE_PASSWORD_POSTGRES}@db:5432/monopoly
     depends_on:

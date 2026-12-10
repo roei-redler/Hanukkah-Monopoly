@@ -57,7 +57,7 @@ function shuffle(a) {
   for (let i = r.length - 1; i > 0; i--) { const j = rnd(i + 1); [r[i], r[j]] = [r[j], r[i]]; }
   return r;
 }
-const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f<>\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16);
 
 // אורך הלוח תלוי במספר השחקנים כדי שהמשחק יימשך בערך GAME_MINUTES דקות
 // (כויל בסימולציה: ~תור של 24 שניות, 70% תשובות נכונות, מנצח ראשון).
@@ -168,22 +168,25 @@ class Game {
   get hostId() { const h = this.players.find((p) => p.connected) || this.players[0]; return h && h.id; }
 
   async join(deviceId, name) {
+    if (this.banned && this.banned.has(deviceId)) return { error: 'הוסרת מהמשחק על ידי המסך הראשי' };
     let p = this.byDevice(deviceId);
     if (p) {
       p.connected = true;
     } else {
+      if (this.players.length >= MAX_PLAYERS && (this.phase === 'lobby' || this.phase === 'finished')) {
+        // מלא – מפנים שחקן מנותק מהלובי (לא נוגעים במשחק פעיל)
+        const gone = this.players.find((x) => !x.connected);
+        if (gone) this.players = this.players.filter((x) => x !== gone);
+      }
       if (this.players.length >= MAX_PLAYERS) return { error: `המשחק מלא (עד ${MAX_PLAYERS} שחקנים)` };
       const used = new Set(this.players.map((x) => x.color));
       let color = null;
       for (let i = 0; i < MAX_PLAYERS + 8 && !color; i++) { const c = colorFor(i); if (!used.has(c)) color = c; }
-      const stored = await this.db.getPlayer(deviceId);
-      p = {
-        id: this.nextPid++, deviceId,
-        name: cleanName(name) || (stored && stored.name) || `שחקן ${this.players.length + 1}`,
-        color, connected: true
-      };
+      const given = cleanName(name);
+      p = { id: this.nextPid++, deviceId, name: given || `שחקן ${this.players.length + 1}`, color, connected: true };
       resetPlayer(p);
-      this.players.push(p);
+      this.players.push(p);   // נוסף מיד (בלי await) – כך שני חיבורים מאותו מכשיר לא יוצרים כפילות
+      if (!given) this.db.getPlayer(deviceId).then((stored) => { if (stored && stored.name && /^שחקן \d+$/.test(p.name)) { p.name = cleanName(stored.name) || p.name; this.changed(); } });
     }
     if (this.phase === 'paused') this.beginTurn();
     this.changed();
@@ -208,7 +211,7 @@ class Game {
 
   // ---------- game flow ----------
   async start(byPlayerId) {
-    if (this.phase !== 'lobby') return;
+    if (this.phase !== 'lobby' || this.starting) return;
     if (byPlayerId && byPlayerId !== this.hostId) return;
     this.players = this.players.filter((p) => p.connected);
     if (!this.players.length) return;
@@ -216,7 +219,8 @@ class Game {
     this.board = buildBoard(this.players.length);   // אורך הלוח לפי מספר השחקנים
     this.used = new Set(); this.winnerId = null; this.extraTurn = false; this.dir = 1;
     this.startedAt = Date.now();
-    this.gameId = await this.db.createGame();
+    this.starting = true;
+    try { this.gameId = await this.db.createGame(); } finally { this.starting = false; }
     this.say(`המשחק מתחיל! ${this.len - 1} משבצות עד הניצחון – בהצלחה`, 'good');
     this.turn = -1;
     this.advanceTurnIndex();
@@ -549,6 +553,18 @@ class Game {
     this.winnerId = null; this.gameId = null; this.turn = 0; this.extraTurn = false; this.dir = 1;
     this.say('משחק חדש! אפשר להצטרף ולסרוק את הקוד');
     this.changed();
+  }
+
+  // הסרת שחקן (רק בלובי או בסוף משחק). המכשיר לא יוכל להצטרף שוב עד שהשרת יופעל מחדש.
+  kick(id) {
+    if (this.phase !== 'lobby' && this.phase !== 'finished') return null;
+    const p = this.byId(id);
+    if (!p) return null;
+    (this.banned || (this.banned = new Set())).add(p.deviceId);
+    this.players = this.players.filter((x) => x !== p);
+    this.say(`${p.name} הוסר/ה מהמשחק`, 'info');
+    this.changed();
+    return p.deviceId;
   }
 
   // ---------- public view ----------

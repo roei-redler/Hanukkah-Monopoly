@@ -8,13 +8,20 @@ const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייק�
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
 let fontsOk = false;
 const sendWs = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+// מפתח מסך (אם השרת דורש): נלקח פעם אחת מהכתובת ?key=... ונשמר בדפדפן, ואז מוסר מהכתובת
+const TV_KEY_LOCAL = (() => {
+  const u = new URL(location.href), k = u.searchParams.get('key');
+  try { if (k) { localStorage.setItem('hm_tv_key', k); u.searchParams.delete('key'); history.replaceState(null, '', u.pathname + (u.search || '')); } return localStorage.getItem('hm_tv_key') || ''; } catch { return k || ''; }
+})();
+let canControl = true;
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv' }); };
+  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', key: TV_KEY_LOCAL || undefined }); };
   ws.onclose = () => { $('conn').classList.remove('hidden'); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (m.t === 'init') { canControl = m.control !== false; document.body.classList.toggle('viewer', !canControl); }
     if (m.t === 'state') onState(m.s);
   };
 }
@@ -322,7 +329,7 @@ function renderHud(prev) {
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
   $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
-  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
+  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}${kickArm === p.id ? ' arm' : ''}" data-kick="${p.id}" title="לחיצה כפולה – הסרה מהמשחק"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
   $('menuBtn').classList.toggle('hidden', inLobby);
   if (inLobby) $('confirmLobby').classList.add('hidden');
   const nOn = s.players.filter((p) => p.connected).length;
@@ -527,6 +534,15 @@ function startAutoRestart() {
 function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } $('againHint').textContent = ''; }
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
+// הסרת שחקן מזויף/מטריד מהלובי: לחיצה ראשונה מסמנת באדום, לחיצה שנייה תוך 4 שניות מסירה
+let kickArm = null, kickT = null;
+$('lobbyPlayers').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-kick]'); if (!el || !canControl) return;
+  const id = +el.dataset.kick;
+  if (kickArm === id) { sendWs({ t: 'kick', id }); kickArm = null; clearTimeout(kickT); }
+  else { kickArm = id; clearTimeout(kickT); kickT = setTimeout(() => { kickArm = null; if (S) renderHud(S); }, 4000); }
+  if (S) renderHud(S);
+});
 $('againBtn').onclick = () => sendWs({ t: 'restart' });
 // חזרה למסך הראשי (לובי) בכל שלב – עם אישור כדי שלא ילחצו בטעות
 const confirmOpen = () => !$('confirmLobby').classList.contains('hidden');

@@ -1,7 +1,7 @@
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { WebSocketServer } = require('ws');
@@ -10,6 +10,8 @@ const { Game } = require('./game');
 
 const PORT = Number(process.env.PORT || 3000);
 const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+// מפתח אופציונלי למסך המשחק: אם מוגדר, רק מסך שנפתח עם ?key=<המפתח> יכול להתחיל/לאפס משחק
+const TV_KEY = String(process.env.TV_KEY || '');
 
 // בלי זיהוי גודל מסך: מסך המשחק הוא הדף הראשי "/" (role=tv), והשחקנים נכנסים דרך "/play" (role=player).
 // רק מסך המשחק יכול להתחיל משחק / משחק חדש / לחזור למסך הראשי; שחקן בטלפון לא יכול.
@@ -54,13 +56,26 @@ async function main(dbOverride) {
   const app = express();
   app.set('trust proxy', true);
   app.disable('x-powered-by');
-  // האתר פתוח לכולם – בלי סיסמאות, ונגיש מכל רשת/דפדפן/טלוויזיה
-  app.use((req, res, next) => { res.setHeader('Access-Control-Allow-Origin', '*'); next(); });
-  app.get('/healthz', (req, res) => res.json({ ok: true, phase: game.phase, db: db.persistent }));
+  // האתר פתוח לכולם – בלי סיסמאות, ונגיש מכל רשת/דפדפן/טלוויזיה. כותרות אבטחה:
+  //  CSP – רק קוד מהאתר עצמו (אין סקריפטים מוטבעים או חיצוניים), חיבור חי רק לאותו שרת, אין הטמעה במסגרת של אתר אחר.
+  const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  app.use((req, res, next) => {
+    res.setHeader('Content-Security-Policy', CSP);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    next();
+  });
+  app.get('/healthz', (req, res) => res.json({ ok: true }));   // בלי פרטים פנימיים
   app.get('/api/join-info', async (req, res) => {
-    const url = `${baseUrl(req)}/play`;
-    const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#0b1d4a', light: '#ffffff' } });
-    res.json({ url, svg });
+    try {
+      const url = `${baseUrl(req)}/play`;
+      if (url.length > 200) return res.status(400).json({ error: 'bad host' });
+      const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#0b1d4a', light: '#ffffff' } });
+      res.json({ url, svg });
+    } catch (e) { res.status(500).json({ error: 'qr failed' }); }
   });
   const pub = path.join(__dirname, '..', 'public');
   // מזהה גרסה: משתנה בכל פריסה, ולכן כל קובץ JS/CSS מקבל כתובת חדשה (?v=...) והמטמון הישן לא בשימוש.
@@ -89,10 +104,41 @@ async function main(dbOverride) {
   }));
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
+  // הגבלת יצירת שחקנים חדשים לכל IP (מונע מילוי 50 המקומות בשחקנים מזויפים מסקריפט). 60 בדקה – יותר מ-50 שחקנים שמצטרפים יחד מאותה רשת Wi‑Fi.
+  const joinsByIp = new Map();
+  function allowNewPlayer(ip) {
+    const now = Date.now(), arr = (joinsByIp.get(ip) || []).filter((t) => now - t < 60000);
+    if (arr.length >= 60) { joinsByIp.set(ip, arr); return false; }
+    arr.push(now); joinsByIp.set(ip, arr); return true;
+  }
+  const MAX_CONN = 300, MAX_CONN_PER_IP = 80;   // 50 שחקנים + מסכים יכולים לחלוק IP אחד (אותו Wi‑Fi)
+  const perIp = new Map();
+  const clientIp = (req) => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const sameOrigin = (req) => {
+    const origin = req.headers.origin;
+    if (!origin) return true;   // לקוחות שאינם דפדפן; דפדפנים תמיד שולחים Origin
+    try {
+      const o = new URL(origin).host;
+      const hosts = [req.headers['x-forwarded-host'], req.headers.host].filter(Boolean).map((h) => String(h).split(',')[0].trim());
+      if (process.env.PUBLIC_URL) hosts.push(new URL(process.env.PUBLIC_URL).host);
+      return hosts.includes(o);
+    } catch { return false; }
+  };
+  const wss = new WebSocketServer({
+    server, path: '/ws', maxPayload: 4096,
+    verifyClient: ({ req }, done) => {
+      if (!sameOrigin(req)) return done(false, 403, 'Forbidden origin');
+      const ip = clientIp(req);
+      if (clients.size >= MAX_CONN || (perIp.get(ip) || 0) >= MAX_CONN_PER_IP) return done(false, 429, 'Too many connections');
+      done(true);
+    }
+  });
 
   wss.on('connection', (ws, req) => {
-    const c = { ws, role: null, deviceId: null, playerId: null, alive: true, msgs: 0, since: Date.now() };
+    const ip = clientIp(req);
+    perIp.set(ip, (perIp.get(ip) || 0) + 1);
+    ws.on('close', () => { const n = (perIp.get(ip) || 1) - 1; if (n <= 0) perIp.delete(ip); else perIp.set(ip, n); });
+    const c = { ws, ip, role: null, deviceId: null, playerId: null, alive: true, msgs: 0, since: Date.now() };
     clients.add(c);
     ws.on('pong', () => { c.alive = true; });
     ws.on('message', async (raw) => {
@@ -115,34 +161,47 @@ async function main(dbOverride) {
   async function handle(c, m, req) {
     switch (m.t) {
       case 'hello': {
+        if (c.role) return;                       // כל חיבור מזדהה פעם אחת בלבד (אי אפשר להחליף תפקיד/שחקן באמצע)
         if (m.role === 'tv') {
-          c.role = 'tv';
-          send(c, { t: 'init' }); broadcast(); return;
+          // אם הוגדר TV_KEY – רק מסך עם המפתח שולט במשחק; בלי מפתח המסך במצב צפייה בלבד
+          const ok = !TV_KEY || (typeof m.key === 'string' && m.key.length === TV_KEY.length && crypto.timingSafeEqual(Buffer.from(m.key), Buffer.from(TV_KEY)));
+          c.role = ok ? 'tv' : 'viewer';
+          send(c, { t: 'init', control: ok }); scheduleBroadcast(); return;
         }
-        if (!DEVICE_RE.test(String(m.deviceId || ''))) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
+        if (typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
+        if (!game.byDevice(m.deviceId) && !allowNewPlayer(c.ip)) return send(c, { t: 'error', text: 'יותר מדי הצטרפויות מאותה רשת. נסו שוב בעוד דקה.' });
         c.role = 'player'; c.deviceId = m.deviceId;
-        const r = await game.join(m.deviceId, m.name);
+        const r = await game.join(m.deviceId, typeof m.name === 'string' ? m.name : '');
         if (r.error) { send(c, { t: 'error', text: r.error }); c.role = null; return; }
         c.playerId = r.player.id;
         r.player.fingerprint = String(m.fp || '').slice(0, 80);
         r.player.ua = String(req.headers['user-agent'] || '');
         db.upsertPlayer(r.player.deviceId, r.player.fingerprint, r.player.name, r.player.ua);
         send(c, { t: 'init', you: c.playerId });
-        broadcast();
+        scheduleBroadcast();
         return;
       }
       case 'peek': {
-        if (!DEVICE_RE.test(String(m.deviceId || ''))) return;
+        if (typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return;
         const p = game.byDevice(m.deviceId);
         send(c, { t: 'peek', inGame: !['lobby', 'finished'].includes(game.phase), known: !!p, name: p ? p.name : null, pos: p ? p.pos : null, phase: game.phase });
         return;
       }
       case 'surprise': if (c.playerId) game.surprise(c.playerId, m.opt, m.target); return;
-      case 'rename': if (c.role === 'player') game.rename(c.deviceId, m.name); return;
+      case 'rename':
+        if (c.role !== 'player' || typeof m.name !== 'string') return;
+        if (Date.now() - (c.lastRename || 0) < 1500) return;   // הגבלת קצב לשינוי שם (כתיבה למסד)
+        c.lastRename = Date.now(); game.rename(c.deviceId, m.name); return;
       // התחלת משחק ומשחק חדש – רק ממסך גדול. טלפונים (role=player) לא יכולים להתחיל.
       case 'start': if (c.role === 'tv') await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
       case 'restart': if (c.role === 'tv') game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
       case 'lobby': if (c.role === 'tv') game.toLobby(); else if (c.playerId) send(c, { t: 'toast', text: 'חזרה למסך הראשי אפשרית רק מהמסך הגדול' }); return;
+      case 'kick': {
+        if (c.role !== 'tv' || !Number.isInteger(m.id)) return;
+        const dev = game.kick(m.id);
+        if (dev) clients.forEach((x) => { if (x.deviceId === dev) { send(x, { t: 'error', text: 'הוסרת מהמשחק על ידי המסך הראשי' }); try { x.ws.close(); } catch {} } });
+        return;
+      }
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
       case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty')) game.useLifeline(c.playerId, m.type); return;
       case 'vote': if (c.playerId) game.vote(c.playerId, m.i); return;
@@ -164,5 +223,6 @@ async function main(dbOverride) {
   return { server, game, shutdown, port: server.address().port };
 }
 
+process.on('unhandledRejection', (e) => console.error('[server] unhandled rejection:', e && e.message ? e.message : e));
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
 module.exports = { main };
