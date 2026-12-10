@@ -27,19 +27,27 @@ async function main(dbOverride) {
 
   const send = (c, obj) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(obj)); };
   const game = new Game(db, {
-    onChange() { broadcast(); },
+    onChange() { scheduleBroadcast(); },
     onToast(pid, text) { clients.forEach((c) => { if (c.playerId === pid) send(c, { t: 'toast', text }); }); },
     onAlert(pid, kind, text) { clients.forEach((c) => { if (c.playerId === pid) send(c, { t: 'alert', kind, text }); }); }
   });
   await game.init();
 
+  // מאחדים עדכונים רצופים לשידור אחד כל ~80ms, כדי שהשרת לא יציף 50 מכשירים בעשרות הודעות בשנייה.
+  let bcastTimer = null;
+  function scheduleBroadcast() {
+    if (bcastTimer) return;
+    bcastTimer = setTimeout(() => { bcastTimer = null; broadcast(); }, 80);
+  }
   function broadcast() {
     const view = game.view();
+    const base = JSON.stringify(view);
     clients.forEach((c) => {
-      if (!c.role) return;
-      const msg = { t: 'state', s: view };
-      if (c.role === 'player') { msg.you = c.playerId; msg.myVote = c.playerId ? game.myVote(c.playerId) : null; }
-      send(c, msg);
+      if (!c.role || c.ws.readyState !== 1) return;
+      if (c.role === 'player' && c.playerId) {
+        // כל טלפון מקבל את אותו מצב ציבורי (נבנה ונסדר פעם אחת) + המידע האישי שלו
+        c.ws.send(`{"t":"state","you":${c.playerId},"myVote":${JSON.stringify(game.myVote(c.playerId))},"s":${base}}`);
+      } else c.ws.send(`{"t":"state","s":${base}}`);
     });
   }
 

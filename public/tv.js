@@ -305,7 +305,14 @@ function renderHud(prev) {
     b.innerHTML = I({ good: 'circle-check', bad: 'circle-xmark', info: 'circle-info' }[s.banner.kind] || 'circle-info') + ' ' + esc(s.banner.text); b.className = s.banner.kind;
   }
   // שחקנים
-  $('players').innerHTML = inLobby ? '' : s.players.map((p) => {
+  const manyPl = s.players.length > 8;
+  const pl = $('players');
+  pl.classList.toggle('many', manyPl);
+  if (manyPl) {
+    const cols = s.players.length > 30 ? 3 : 2, rows = Math.ceil(s.players.length / cols), rowH = Math.min(5.2, 74 / rows);
+    pl.style.setProperty('--cols', cols); pl.style.setProperty('--rowh', rowH + 'vh'); pl.style.setProperty('--fs', (rowH * 0.5) + 'vh');
+  } else { pl.style.removeProperty('--cols'); pl.style.removeProperty('--rowh'); pl.style.removeProperty('--fs'); }
+  $('players').innerHTML = inLobby ? '' : manyPl ? s.players.map((p) => `<div class="pl c ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}"><span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span><span class="meta">${L(p.pos)}</span></div>`).join('') + (s.dir === -1 ? '<div class="dirnote" style="grid-column:1/-1">' + I('repeat') + ' סדר התורות הפוך</div>' : '') : s.players.map((p) => {
     const l = p.lifelines;
     return `<div class="pl ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}">
       <span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span>
@@ -314,13 +321,14 @@ function renderHud(prev) {
   }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
+  $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
   $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
   $('menuBtn').classList.toggle('hidden', inLobby);
   if (inLobby) $('confirmLobby').classList.add('hidden');
   const nOn = s.players.filter((p) => p.connected).length;
   $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…';
   $('startBtn').style.display = nOn ? '' : 'none';
-  $('miniQr').classList.toggle('hidden', inLobby || !joinInfo);
+  $('miniQr').classList.toggle('hidden', inLobby || !joinInfo || (s.phase === 'finished' && s.players.length > 12));   // בטבלת סיום גדולה ה-QR לא מסתיר שורות
   // קוביות
   const dc = $('diceChip');
   if (s.dice && ['question', 'reveal', 'moving', 'effect'].includes(s.phase)) { dc.innerHTML = `${I('dice')} ${s.dice[0]} + ${s.dice[1]} = ${s.dice[0] + s.dice[1]}`; dc.classList.remove('hidden'); } else dc.classList.add('hidden');
@@ -352,6 +360,13 @@ function renderHud(prev) {
 // טבלת דירוג סופית
 const PLACE_ICON = { 1: 'trophy', 2: 'medal', 3: 'medal' };
 function standingsTable(rows, last) {
+  if (rows.length > 12) {
+    const cols = Math.ceil(rows.length / 13), per = Math.ceil(rows.length / cols);
+    const tbl = (chunk, first) => `<table class="stand sm"><tr><th>מקום</th><th>שחקן/ית</th><th>משבצת</th><th>נכונות</th></tr>${chunk.map((r) => `<tr class="${r.winner ? 'first' : ''}"><td class="pl-place">${PLACE_ICON[r.place] ? I(PLACE_ICON[r.place], 'm' + r.place) + ' ' : ''}${L(r.place)}</td><td class="pl-name"><span class="cd" style="background:${r.color}"></span>${esc(r.name)}</td><td>${L(r.pos + '/' + last)}</td><td>${L(r.correct)}</td></tr>`).join('')}</table>`;
+    let h = '';
+    for (let i = 0; i < rows.length; i += per) h += tbl(rows.slice(i, i + per));
+    return `<div class="stand-cols">${h}</div>`;
+  }
   const head = '<tr><th>מקום</th><th>שחקן/ית</th><th>משבצת</th><th>תשובות נכונות</th><th>שגויות</th></tr>';
   const body = rows.map((r) => `<tr class="${r.winner ? 'first' : ''}" style="animation-delay:${r.place * 0.12}s">
     <td class="pl-place">${PLACE_ICON[r.place] ? I(PLACE_ICON[r.place], 'm' + r.place) + ' ' : ''}${L(r.place)}</td>
@@ -417,6 +432,11 @@ function frame(now) {
   const time = now / 1000;
   // תנועת דמויות
   let leaderPos = 0, activeT = null;
+  // קבוצות לפי משבצת (פעם אחת בכל פריימ), ומי המובילים – לפי זה מסדרים כלים ומציגים שמות כשיש הרבה שחקנים
+  const groups = new Map();
+  for (const t of tokens.values()) { const key = Math.round(t.shown); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(t); }
+  const many = tokens.size > 12;
+  const leaders = new Set(many ? [...tokens.entries()].sort((a, b) => b[1].shown - a[1].shown).slice(0, 5).map((e) => e[0]) : []);
   for (const [id, t] of tokens) {
     const target = t.target ?? 0;
     const diff = target - t.shown;
@@ -427,14 +447,19 @@ function frame(now) {
     t.lastIdx = idx;
     const lo = Math.floor(t.shown), hi = Math.min(N - 1, lo + 1), f = t.shown - lo;
     const A = path[Math.max(0, lo)], B = path[hi];
-    const same = [...tokens.values()].filter((o) => Math.round(o.shown) === Math.round(t.shown));
-    const k = same.indexOf(t), off = same.length > 1 ? 0.75 : 0, ang = (k / Math.max(1, same.length)) * 6.28;
+    const same = groups.get(Math.round(t.shown)) || [t];
+    const k = same.indexOf(t);
+    // עד 6 כלים על משבצת: טבעת; יותר: פריסת "חמנייה" שמתפזרת על פני המשבצת ושכנותיה
+    const off = same.length <= 1 ? 0 : same.length <= 6 ? 0.75 : Math.min(3.1, 0.42 * Math.sqrt(k + 1) * 1.15);
+    const ang = same.length <= 6 ? (k / Math.max(1, same.length)) * 6.28 : k * 2.39996;
     t.hop += ((t.moving ? 1 : 0) - t.hop) * Math.min(1, dt * 10);
     const hopY = t.moving ? Math.abs(Math.sin(f * Math.PI)) * .7 : 0;
     t.group.position.set(A.x + (B.x - A.x) * f + Math.cos(ang) * off, A.y + (B.y - A.y) * f + .3 + hopY, A.z + (B.z - A.z) * f + Math.sin(ang) * off);
     t.group.rotation.y = Math.atan2(camera.position.x - t.group.position.x, camera.position.z - t.group.position.z);
     t.flame.scale.set(.7 + Math.sin(time * 14 + id) * .08, 1.5 + Math.sin(time * 11 + id) * .2, .7);
     const isActive = S && S.turnPlayerId === id && S.phase !== 'lobby' && S.phase !== 'finished';
+    t.group.scale.setScalar(many ? 0.78 : 1);
+    t.label.visible = !many || isActive || leaders.has(id);
     t.glow.visible = isActive; if (isActive) { t.glow.rotation.z = time * 2; t.glow.scale.setScalar(1 + Math.sin(time * 5) * .1); t.group.position.y += Math.abs(Math.sin(time * 3)) * .12; activeT = t; }
         leaderPos = Math.max(leaderPos, t.shown);
   }

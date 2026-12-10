@@ -122,7 +122,8 @@
 
     if (s.phase === 'lobby') {
       h = `<div class="card"><h2>${I('hand')} ברוכים הבאים!</h2><p class="muted" style="margin:6px 0 10px">השם שלך מופיע למעלה – לחצו עליו כדי לשנות.</p>
-        <div class="list">${s.players.map((p) => `<span class="chip"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
+        <p style="margin:0 0 8px;font-weight:800">${L(s.players.length)} שחקנים</p>
+        <div class="list${s.players.length > 12 ? ' small' : ''}">${s.players.map((p) => `<span class="chip${p.id === you ? ' me' : ''}"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
         <div class="bn">${I('tv')} ממתינים שהמשחק יתחיל מהמסך הגדול…</div>`;
     } else if (s.phase === 'finished') {
       const w = s.players.find((p) => p.id === s.winnerId);
@@ -133,7 +134,7 @@
     } else if (s.phase === 'paused') {
       h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
     } else {
-      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
+      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
     }
     app.innerHTML = h;
     wire();
@@ -186,7 +187,7 @@
     if (!mine) return `<div class="card center"><div style="font-size:56px">${I('gift')}</div>${esc(cur.name)} נחת/ה על משבצת הפתעה ובוחר/ת מה לעשות…</div>`;
     if (pickingTarget) {
       return `<div class="card"><h2 style="margin-bottom:10px">${I('road-barrier')} על מי להטיל מכשול?</h2><p class="muted" style="margin-bottom:10px">התור הבא של השחקן שתבחרו ידולג.</p>
-        <div class="opts">${S.players.filter((p) => p.id !== you).map((p) => `<button class="opt" data-target="${p.id}"><span class="letter" style="background:${p.color}"></span><span class="t">${esc(p.name)}</span></button>`).join('')}</div>
+        <div class="opts scroll">${S.players.filter((p) => p.id !== you).map((p) => `<button class="opt" data-target="${p.id}"><span class="letter" style="background:${p.color}"></span><span class="t">${esc(p.name)}</span></button>`).join('')}</div>
         <button class="btn" id="backBtn" style="margin-top:10px">חזרה</button></div><div class="timer"><div id="tbar"></div></div>`;
     }
     const opt = (n, icon, title, desc, off) => `<button class="opt" data-sp="${n}" ${off ? 'disabled' : ''}><span style="font-size:28px;z-index:1;width:40px;text-align:center">${I(icon)}</span><span class="t"><b>${title}</b><br><small>${desc}</small></span></button>`;

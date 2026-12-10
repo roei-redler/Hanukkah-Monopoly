@@ -142,3 +142,19 @@ i.fa-solid { font-style: normal; }
 .big-btn.alt { background: linear-gradient(#5a74c8, #2f4aa8); color: #fff; box-shadow: 0 6px 0 #1b2d70; }
 .chip.off { opacity: .5; }
 #confirmLobby { background: radial-gradient(circle at 50% 40%, #1b3fa8f5, #050d2afa); }
+
+/* מצב הרבה שחקנים (מעל 8, עד 50): רשימה קומפקטית של כולם, ושמות קטנים בלובי ובטבלת הסיום */
+#players.many { width: calc(var(--cols, 2) * 11.5vw); max-width: none; display: grid; grid-template-columns: repeat(var(--cols, 2), 1fr); gap: .35vh .5vw; top: 10vh; }
+#players.many .pl.c { padding: 0 .5vw; gap: .4vw; height: var(--rowh, 3.4vh); border-radius: 1vh; border-width: 2px; transform: none; font-size: var(--fs, 1.7vh); }
+#players.many .pl.c .dot { width: calc(var(--rowh, 3.4vh) * .5); height: calc(var(--rowh, 3.4vh) * .5); border-width: 2px; }
+#players.many .pl.c .nm { font-size: var(--fs, 1.7vh); font-weight: 700; }
+#players.many .pl.c .meta { font-size: var(--fs, 1.7vh); opacity: .85; }
+#players.many .pl.active { transform: none; box-shadow: 0 0 14px #ffd23f; }
+#lobbyPlayers.small { gap: .6vh .5vw; max-width: 54vw; }
+#lobbyPlayers.small .chip { padding: .4vh .9vw; font-size: 2vh; gap: .4vw; }
+.stand-cols { display: flex; gap: 1.2vw; align-items: flex-start; justify-content: center; }
+.stand.sm { min-width: 0; font-size: 2vh; border-spacing: 0 .4vh; }
+.stand.sm td { padding: .5vh .8vw; } .stand.sm td.pl-name { min-width: 9vw; max-width: 12vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stand.sm th { font-size: 1.6vh; padding: 0 .6vw .2vh; }
+
+.stand.sm tr.first td { font-size: 2.3vh; }

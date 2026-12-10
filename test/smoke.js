@@ -130,7 +130,7 @@ function client(port, role, deviceId) {
   sc.send({ t: 'surprise', opt: 1, target: victim.you });
   await waitFor(() => tv.s.phase === 'effect', 'effect');
   await waitFor(() => victim.alerts.some((x) => x.kind === 'skip'), 'victim alert');
-  assert(tv.s.players.find((p) => p.id === victim.you).skip, 'victim marked skip');
+  await waitFor(() => tv.s.players.find((p) => p.id === victim.you).skip, 'victim marked skip');
   console.log('PASS: surprise option 1: obstacle + alert to target');
 
   // קפיצה 5

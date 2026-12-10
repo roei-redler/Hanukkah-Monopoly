@@ -1,11 +1,32 @@
 // מנוע המשחק – מקור האמת היחיד למצב המשחק. כל הלוגיקה בצד השרת.
 const crypto = require('crypto');
 
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = 50;               // עד 50 שחקנים, כל אחד כלי נפרד על הלוח
 const MAX_LIFELINES = 4;               // סך גלגלי ההצלה המקסימלי לשחקן
 const ELEMENTS_FOR_REWARD = 3;
 const GAME_MINUTES = Number(process.env.GAME_MINUTES || 30);
 const COLORS = ['#2f6bff', '#ff4d4d', '#2ecc71', '#ffc933', '#a855f7', '#ff8a3d', '#14b8a6', '#ff6fb5'];
+// צבע ייחודי לכל אחד מ-50 הכלים: 8 הראשונים קבועים, ושאר הצבעים נבחרים אוטומטית כך שכל צבע
+// יהיה הכי רחוק שאפשר מהצבעים שכבר נבחרו (דגימת "הנקודה הרחוקה ביותר").
+const hex2rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+function hsl2hex(h, s, l) {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => { const k = (n + h / 30) % 12; const c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(c * 255).toString(16).padStart(2, '0'); };
+  return '#' + f(0) + f(8) + f(4);
+}
+const PALETTE = (() => {
+  const cand = [];
+  for (let h = 0; h < 360; h += 8) for (const s of [0.55, 0.8, 1]) for (const l of [0.36, 0.48, 0.6, 0.72]) cand.push(hsl2hex(h, s, l));
+  const out = COLORS.slice();
+  const dist = (x, y) => { const p = hex2rgb(x), q = hex2rgb(y); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  while (out.length < 60) {
+    let best = null, bestD = -1;
+    for (const c of cand) { let d = 1e9; for (const o of out) d = Math.min(d, dist(c, o)); if (d > bestD) { bestD = d; best = c; } }
+    out.push(best);
+  }
+  return out;
+})();
+const colorFor = (i) => PALETTE[i % PALETTE.length];
 
 const ELEMENTS = {
   menorah: { icon: 'fa-menorah', name: 'חנוכייה' },
@@ -140,9 +161,10 @@ class Game {
     if (p) {
       p.connected = true;
     } else {
-      if (this.players.length >= MAX_PLAYERS) return { error: 'המשחק מלא (עד 8 שחקנים)' };
+      if (this.players.length >= MAX_PLAYERS) return { error: `המשחק מלא (עד ${MAX_PLAYERS} שחקנים)` };
       const used = new Set(this.players.map((x) => x.color));
-      const color = COLORS.find((c) => !used.has(c)) || COLORS[this.players.length % COLORS.length];
+      let color = null;
+      for (let i = 0; i < MAX_PLAYERS + 8 && !color; i++) { const c = colorFor(i); if (!used.has(c)) color = c; }
       const stored = await this.db.getPlayer(deviceId);
       p = {
         id: this.nextPid++, deviceId,
@@ -561,4 +583,4 @@ class Game {
   }
 }
 
-module.exports = { Game, buildBoard, boardLength, ELEMENTS, MAX_PLAYERS, MAX_LIFELINES, cleanName };
+module.exports = { Game, buildBoard, boardLength, colorFor, ELEMENTS, MAX_PLAYERS, MAX_LIFELINES, cleanName };
