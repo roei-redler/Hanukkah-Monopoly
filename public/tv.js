@@ -361,7 +361,7 @@ function renderHud(prev) {
     const l = p.lifelines;
     return `<div class="pl ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}">
       <span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span>
-      <span class="ll"><span class="${l.audience ? '' : 'used'}">${I('users')} ${L(l.audience)}</span> <span class="${l.fifty ? '' : 'used'}">${I('scissors')} ${L(l.fifty)}</span></span>
+      <span class="ll"><span class="${l.audience ? '' : 'used'}">${I('users')} ${L(l.audience)}</span> <span class="${l.fifty ? '' : 'used'}">${I('scissors')} ${L(l.fifty)}</span> <span class="${l.swap ? '' : 'used'}">${I('shuffle')} ${L(l.swap || 0)}</span></span>
       <span class="meta">${I('fire-flame-curved')} ${L(p.elements + '/' + s.elementsNeeded)} · ${L(p.pos + '/' + (s.board.len - 1))}${p.skip ? ' ' + I('forward-step') : ''}${p.slow ? ' ' + I('hourglass-half') : ''}${p.freePass ? ' ' + I('ticket') : ''}</span></div>`;
   }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
   // נושא: כותרות, ובלובי – כפתורי בחירה
@@ -379,6 +379,11 @@ function renderHud(prev) {
   $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
   $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}${kickArm === p.id ? ' arm' : ''}" data-kick="${p.id}" title="לחיצה כפולה – הסרה מהמשחק"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
   $('menuBtn').classList.toggle('hidden', inLobby);
+  const canPause = ['rolling', 'question', 'reveal', 'moving', 'effect', 'choose'].includes(s.phase);
+  $('pauseBtn').classList.toggle('hidden', !canPause || !canControl);
+  $('pauseBtn').querySelector('span').textContent = s.onHold ? 'המשך' : 'השהה';
+  $('pauseBtn').querySelector('i').className = 'fa-solid ' + (s.onHold ? 'fa-play fa-flip-horizontal' : 'fa-pause');
+  $('holdOverlay').classList.toggle('hidden', !s.onHold);
   if (inLobby) $('confirmLobby').classList.add('hidden');
   const nOn = s.players.filter((p) => p.connected).length;
   $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…';
@@ -459,16 +464,17 @@ function renderQuestion() {
 let lastQId = null;
 
 // טיימר
+const nowS = () => (S && S.onHold && S.holdAt ? S.holdAt : Date.now() + clockOffset);   // בזמן השהיה השעון קפוא
 function tickTimer() {
   const q = S && S.question, bar = $('qTimerBar'), num = $('qTimerNum');
   if (!q || S.phase !== 'question') { bar.style.transform = 'scaleX(1)'; num.textContent = ''; return; }
   const a = q.audience;
   if (a.state === 'open') {
-    const left = Math.max(0, a.endsAt - (Date.now() + clockOffset)) / 1000;
+    const left = Math.max(0, a.endsAt - nowS()) / 1000;
     bar.style.transform = `scaleX(${left / 15})`; num.textContent = `הצבעת קהל ${Math.ceil(left)}`; bar.classList.remove('low'); return;
   }
   if (!q.deadline) return;
-  const left = Math.max(0, q.deadline - (Date.now() + clockOffset)) / 1000;
+  const left = Math.max(0, q.deadline - nowS()) / 1000;
   bar.style.transform = `scaleX(${Math.min(1, left / 30)})`; num.textContent = Math.ceil(left);
   bar.classList.toggle('low', left < 8);
 }
@@ -584,6 +590,9 @@ function startAutoRestart() {
 function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } $('againHint').textContent = ''; }
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
+const togglePause = () => { if (S && canControl) sendWs({ t: S.onHold ? 'resume' : 'pause' }); };
+$('pauseBtn').onclick = togglePause;
+$('resumeBtn').onclick = () => sendWs({ t: 'resume' });
 
 // ======================= מדריך "איך משחקים?" =======================
 // קצר ופשוט – לכל הגילאים. האלמנטים לאיסוף נלקחים מהנושא שנבחר.
@@ -598,7 +607,7 @@ function guideHtml(s) {
     card('qrcode', 'מצטרפים', ['סורקים את הקוד במצלמת הטלפון.', 'לחיצה על השם למעלה בטלפון – משנה אותו.']),
     card('dice', 'תור', ['הקוביות נזרקות לבד.', 'עונים על שאלה בטלפון – יש <b>30 שניות</b>.', '<b>נכון</b> – מתקדמים לפי הקוביות. <b>טעות</b> – נשארים במקום.']),
     card('mobile-screen', 'מה עושים בטלפון', ['כשהתור שלכם – בוחרים תשובה.', 'כשמישהו מבקש עזרה – מצביעים.', 'מקבלים הודעה על הפתעות ומלכודות.']),
-    card('life-ring', 'גלגלי הצלה', [`${I('users')} <b>שאל את הקהל</b> – כולם מצביעים, ורואים מה בחרו.`, `${I('scissors')} <b>50:50</b> – שתי תשובות לא נכונות נעלמות.`, 'בהתחלה יש אחד מכל סוג.'], 'g-good'),
+    card('life-ring', 'גלגלי הצלה', [`${I('users')} <b>שאל את הקהל</b> – כולם מצביעים, ורואים מה בחרו.`, `${I('scissors')} <b>50:50</b> – שתי תשובות לא נכונות נעלמות.`, `${I('shuffle')} <b>החלף שאלה</b> – מקבלים שאלה אחרת.`, 'בהתחלה יש אחד מכל סוג.'], 'g-good'),
     card('star', 'אלמנטים לאיסוף', [`<span class="g-els">${elIcons}</span>`, `על חלק מהמשבצות יש ${esc(elNames || 'אלמנטים')}.`, 'אוספים <b>3</b> – מקבלים גלגל הצלה נוסף (עד 4).'], 'g-good'),
     card('gift', 'משבצת הפתעה', ['בוחרים בטלפון אחת מ-4:', 'מכשול לשחקן אחר · קפיצה 5 קדימה · פטור משאלה בתור הבא · היפוך סדר התורות.'], 'g-good'),
     card('triangle-exclamation', 'משבצת מלכודת', ['משהו לא נעים קורה: חוזרים אחורה, מדלגים על תור, מתקדמים רק חצי, מאבדים גלגל הצלה או אלמנטים, או מתחלפים עם האחרון.', `${I('skull-crossbones')} <b>מלכודת אתגר</b> – עונים נכון וניצלים!`], 'g-bad'),
@@ -632,6 +641,8 @@ $('lobbyYes').onclick = () => { closeConfirm(); sendWs({ t: 'lobby' }); };
 addEventListener('keydown', (e) => {
   if (guideOpen()) { if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'h' || e.key === 'H' || e.key === '?') { e.preventDefault(); closeGuide(); } return; }
   if (e.key === 'h' || e.key === 'H' || e.key === '?') { openGuide(); return; }
+  if (S && S.onHold && (e.key === 'Enter' || e.key === 'p' || e.key === 'P' || e.key === 'פ')) { sendWs({ t: 'resume' }); return; }
+  if ((e.key === 'p' || e.key === 'P' || e.key === 'פ') && S && !S.onHold) { togglePause(); return; }
   if (confirmOpen()) {
     if (e.key === 'Enter') { closeConfirm(); sendWs({ t: 'lobby' }); }
     else if (e.key === 'Escape' || e.key === 'Backspace') closeConfirm();

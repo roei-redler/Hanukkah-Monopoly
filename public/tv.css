@@ -201,3 +201,10 @@ body.viewer #themePick .th:not(.on) { display: none; }
 #guide .g-els { font-size: 3vh; letter-spacing: .6vw; color: #5dffa0; }
 #guide .g-foot { text-align: center; margin-top: 1.6vh; font-size: 2.2vh; opacity: .75; }
 #cornerBtns { z-index: 30; }   /* מעל הלובי ומסך הסיום (20), מתחת לאישור (40) ולמדריך (45) */
+
+#pauseBtn { font: inherit; font-size: 2.4vh; font-weight: 800; color: #fff; cursor: pointer; padding: 1vh 1.4vw; border-radius: 3vh; background: #0b1d4acc; border: 2px solid #6f9bff; }
+#pauseBtn small { font-size: .6em; font-weight: 600; opacity: .8; }
+#holdOverlay { position: fixed; inset: 0; z-index: 35; display: flex; align-items: center; justify-content: center; background: #050c26d9; }
+#holdOverlay .hold-card { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2vh; }
+#holdOverlay .hold-ic { font-size: 16vh; color: var(--accent, #ffd23f); animation: bounce 1.6s ease-in-out infinite; }
+#holdOverlay h1 { font-size: 8vh; } #holdOverlay p { font-size: 3vh; opacity: .85; }

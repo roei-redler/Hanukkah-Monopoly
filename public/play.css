@@ -58,3 +58,5 @@ i.fa-solid { font-style: normal; }
 .list.small { gap: 5px; } .list.small .chip { padding: 3px 8px; font-size: 13px; font-weight: 600; }
 .chip.me { background: #ffd23f33; color: #ffd23f; }
 .opts.scroll { max-height: 52vh; overflow-y: auto; padding-inline-end: 4px; }
+
+.ll { grid-template-columns: repeat(3, 1fr) !important; } .ll .btn { font-size: 14px !important; padding: 10px 4px !important; }

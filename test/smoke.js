@@ -99,23 +99,23 @@ function client(port, role, deviceId) {
   // --- אלמנטים: 3 אלמנטים = גלגל הצלה, מקסימום 4 ---
   {
     game.clearAll();
-    const pl = game.current; pl.pos = 5; pl.elements = 2; pl.collected = []; pl.lifelines = { audience: 1, fifty: 1 };
+    const pl = game.current; pl.pos = 5; pl.elements = 2; pl.collected = []; pl.lifelines = { audience: 1, fifty: 1, swap: 0 };
     game.phase = 'moving'; game.landed();
     await waitFor(() => tv.s.phase === 'effect' && tv.s.effect.type === 'collect', 'collect effect');
     assert(tv.s.effect.text.includes('סופגנייה'), 'popup shows the Hebrew element name');
     await waitFor(() => game.phase === 'moving' || game.phase === 'rolling', 'collect applied');
     assert.strictEqual(pl.elements, 0, 'counter reset');
-    assert.strictEqual(pl.lifelines.audience + pl.lifelines.fifty, 3, 'got a lifeline');
+    assert.strictEqual(pl.lifelines.audience + pl.lifelines.fifty + pl.lifelines.swap, 3, 'got a lifeline');
     game.clearAll();
-    pl.pos = 5; pl.elements = 2; pl.collected = []; pl.lifelines = { audience: 2, fifty: 2 };
+    pl.pos = 5; pl.elements = 2; pl.collected = []; pl.lifelines = { audience: 2, fifty: 2, swap: 0 };
     game.phase = 'moving'; game.landed();
     await waitFor(() => game.phase === 'moving', 'collect applied (capped)');
-    assert.strictEqual(pl.lifelines.audience + pl.lifelines.fifty, 4, 'capped at 4');
+    assert.strictEqual(pl.lifelines.audience + pl.lifelines.fifty + pl.lifelines.swap, 4, 'capped at 4');
     game.clearAll();
     pl.pos = 5; pl.elements = 0; game.phase = 'moving'; game.landed();   // כבר נאסף – אין חזרה
     await waitFor(() => ['rolling', 'paused'].includes(game.phase), 'no double-collect');
     assert.strictEqual(pl.elements, 0, 'same tile not collected twice');
-    pl.lifelines = { audience: 1, fifty: 1 };
+    pl.lifelines = { audience: 1, fifty: 1, swap: 0 };
     console.log('PASS: elements: reward after 3, cap of 4, no double collect');
     // החזרת התור לשחקן הנוכחי לצורך המשך הבדיקה
   }

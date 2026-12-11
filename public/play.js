@@ -133,10 +133,12 @@
         ${w && w.id === you ? '<p>כל הכבוד!</p>' : '<p class="muted">בהצלחה בפעם הבאה…</p>'}</div>
         ${standingsPhone(s)}
         <div class="bn">${I('tv')} משחק חדש יתחיל מהמסך הגדול (אוטומטית בעוד כמה שניות)</div>`;
+    } else if (s.onHold) {
+      h = `<div class="center"><div style="font-size:70px;color:#ffd23f">${I('pause')}</div><h2>המשחק מושהה</h2><p class="muted">השעון עצר. המשחק ימשיך מהמסך הגדול.</p></div>`;
     } else if (s.phase === 'paused') {
       h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
     } else {
-      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${me.slow ? ' · ' + I('hourglass-half') + ' מעוכב/ת – חצי מהקוביות' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
+      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} ${I('shuffle')} ${L(me.lifelines.swap || 0)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${me.slow ? ' · ' + I('hourglass-half') + ' מעוכב/ת – חצי מהקוביות' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
     }
     app.innerHTML = h;
     wire();
@@ -180,7 +182,8 @@
     }).join('') + '</div>';
     if (mine && s.phase === 'question') {
       h += `<div class="ll"><button class="btn" data-ll="audience" ${!(me.lifelines.audience > 0) || a.state === 'open' || q.used.audience ? 'disabled' : ''}>${I('users')} שאל את הקהל ${L('(' + me.lifelines.audience + ')')}</button>
-        <button class="btn" data-ll="fifty" ${!(me.lifelines.fifty > 0) || a.state === 'open' || q.used.fifty ? 'disabled' : ''}>${I('scissors')} 50:50 ${L('(' + me.lifelines.fifty + ')')}</button></div>`;
+        <button class="btn" data-ll="fifty" ${!(me.lifelines.fifty > 0) || a.state === 'open' || q.used.fifty ? 'disabled' : ''}>${I('scissors')} 50:50 ${L('(' + me.lifelines.fifty + ')')}</button>
+        <button class="btn" data-ll="swap" ${!(me.lifelines.swap > 0) || a.state === 'open' || q.used.swap ? 'disabled' : ''}>${I('shuffle')} החלף שאלה ${L('(' + (me.lifelines.swap || 0) + ')')}</button></div>`;
     }
     return h;
   }
@@ -221,7 +224,7 @@
   // טיימר
   setInterval(() => {
     const bar = $('tbar'); if (!bar || !S) return;
-    const now = Date.now() + offset; let frac = 1;
+    const now = S.onHold && S.holdAt ? S.holdAt : Date.now() + offset; let frac = 1;   // בזמן השהיה השעון קפוא
     if (S.phase === 'question' && S.question) {
       const a = S.question.audience;
       if (a.state === 'open') frac = Math.max(0, a.endsAt - now) / 15000;

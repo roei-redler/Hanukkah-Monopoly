@@ -204,7 +204,9 @@ async function main(dbOverride) {
         return;
       }
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
-      case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty')) game.useLifeline(c.playerId, m.type); return;
+      case 'lifeline': if (c.playerId && (m.type === 'audience' || m.type === 'fifty' || m.type === 'swap')) game.useLifeline(c.playerId, m.type); return;
+      case 'pause': if (c.role === 'tv') game.pause(); return;      // השהיה – רק ממסך המשחק
+      case 'resume': if (c.role === 'tv') game.resume(); return;
       case 'vote': if (c.playerId) game.vote(c.playerId, m.i); return;
     }
   }

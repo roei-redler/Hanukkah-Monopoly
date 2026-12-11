@@ -6,7 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node test/questions.js && node test/smoke.js && node test/scale.js && node test/security.js && node test/themes.js"
+    "test": "node test/questions.js && node test/smoke.js && node test/scale.js && node test/security.js && node test/themes.js && node test/features.js"
   },
   "engines": {
     "node": ">=20"

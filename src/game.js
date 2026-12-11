@@ -99,8 +99,10 @@ function buildBoard(players, themeId = DEFAULT_THEME) {
 }
 const typeChars = { start: 's', normal: 'n', trap: 't', surprise: 'u', finish: 'f' };
 
-const freshLifelines = () => ({ audience: 1, fifty: 1 });
-const lifelineTotal = (p) => p.lifelines.audience + p.lifelines.fifty;
+const LIFELINES = ['audience', 'fifty', 'swap'];
+const LL_NAME = { audience: 'שאל את הקהל', fifty: '50:50', swap: 'החלף שאלה' };
+const freshLifelines = () => ({ audience: 1, fifty: 1, swap: 1 });
+const lifelineTotal = (p) => LIFELINES.reduce((t, k) => t + (p.lifelines[k] | 0), 0);
 const resetPlayer = (p) => { p.slow = false; p.correct = 0; p.wrong = 0; p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
 
 class Game {
@@ -143,7 +145,7 @@ class Game {
       this.board = { ...s.board, id: ++boardSeq };
       this.players = s.players.map((p) => ({
         ...p, id: this.nextPid++, connected: false,
-        lifelines: { audience: p.lifelines.audience | 0, fifty: p.lifelines.fifty | 0 },
+        lifelines: { audience: p.lifelines.audience | 0, fifty: p.lifelines.fifty | 0, swap: p.lifelines.swap | 0 },
         collected: p.collected || [], elements: p.elements | 0, correct: p.correct | 0, wrong: p.wrong | 0
       }));
       this.turn = Math.min(s.turn || 0, this.players.length - 1);
@@ -157,8 +159,33 @@ class Game {
   }
 
   // ---------- timers ----------
-  setTimer(name, ms, fn) { this.clearTimer(name); this.timers[name] = setTimeout(() => { delete this.timers[name]; fn(); }, ms); }
-  clearTimer(name) { if (this.timers[name]) { clearTimeout(this.timers[name]); delete this.timers[name]; } }
+  setTimer(name, ms, fn) {
+    this.clearTimer(name);
+    const t = { fn, due: Date.now() + ms, left: ms, h: null };
+    if (!this.hold) t.h = setTimeout(() => { delete this.timers[name]; fn(); }, ms);   // בזמן השהיה – רק נשמר, יופעל בהמשך
+    this.timers[name] = t;
+  }
+  clearTimer(name) { const t = this.timers[name]; if (t) { clearTimeout(t.h); delete this.timers[name]; } }
+
+  // השהיה/המשך (רק ממסך המשחק): כל הטיימרים קופאים, וכל המועדים (שעון שאלה, הצבעה, בחירת הפתעה) נדחים בזמן ההשהיה
+  pause() {
+    if (this.hold || !['rolling', 'question', 'reveal', 'moving', 'effect', 'choose'].includes(this.phase)) return;
+    const now = Date.now();
+    this.hold = true; this.holdAt = now;
+    Object.values(this.timers).forEach((t) => { clearTimeout(t.h); t.h = null; t.left = Math.max(0, t.due - now); });
+    this.say('המשחק מושהה', 'info');
+    this.changed();
+  }
+  resume() {
+    if (!this.hold) return;
+    const now = Date.now(), dt = now - this.holdAt;
+    this.hold = false; this.holdAt = null;
+    for (const [name, t] of Object.entries(this.timers)) { t.due = now + t.left; t.h = setTimeout(() => { delete this.timers[name]; t.fn(); }, t.left); }
+    if (this.q) { if (this.q.deadline) this.q.deadline += dt; if (this.q.audience && this.q.audience.endsAt) this.q.audience.endsAt += dt; }
+    if (this.choice && this.choice.deadline) this.choice.deadline += dt;
+    this.say('המשחק ממשיך!', 'good');
+    this.changed();
+  }
   clearAll() { Object.keys(this.timers).forEach((n) => this.clearTimer(n)); }
   changed() { this.version++; this.hooks.onChange && this.hooks.onChange(); }
   say(text, kind = 'info') { this.banner = { id: ++this.bannerId, text, kind }; }
@@ -284,21 +311,12 @@ class Game {
       return this.setTimer('effect', 3000, () => this.moveBy(steps));
     }
     if (!this.questions.length) { this.say('אין שאלות במסד!', 'bad'); return this.endTurn(); }
-    // רק שאלות של הנושא שנבחר (אם יש פחות מ-4 – כל המאגר)
-    let all = this.questions.filter((x) => (x.theme || DEFAULT_THEME) === this.theme);
-    if (all.length < 4) all = this.questions;
-    let pool = all.filter((x) => !this.used.has(x.id));
-    if (!pool.length) { all.forEach((x) => this.used.delete(x.id)); pool = all; }
-    const base = pick(pool);
-    this.used.add(base.id);
-    const order = shuffle([0, 1, 2, 3].slice(0, base.options.length));
-    const options = order.map((i) => base.options[i]);
-    const correct = order.indexOf(0);
+    const { id, text, options, correct } = this.pickQuestion();
     this.q = {
-      id: base.id, text: base.text, options, correct, hidden: [], chosen: null, revealed: false,
+      id, text, options, correct, hidden: [], chosen: null, revealed: false,
       deadline: Date.now() + T.ANSWER, pausedRemaining: null,
       audience: { state: 'none', votes: {}, counts: null, endsAt: 0 },
-      used: { audience: false, fifty: false }, challenge: !!opts.challenge
+      used: { audience: false, fifty: false, swap: false }, challenge: !!opts.challenge
     };
     this.phase = 'question';
     this.say(opts.challenge ? `מלכודת אתגר! ${cp.name}, ענו נכון כדי להינצל` : `${cp.name}, ענו על השאלה כדי להתקדם!`);
@@ -306,7 +324,20 @@ class Game {
     this.changed();
   }
 
+  // בוחר שאלה מהנושא הפעיל שעוד לא נשאלה (אם יש פחות מ-4 בנושא – מכל המאגר). except – לא להחזיר את השאלה הזו
+  pickQuestion(except) {
+    let all = this.questions.filter((x) => (x.theme || DEFAULT_THEME) === this.theme);
+    if (all.length < 4) all = this.questions;
+    let pool = all.filter((x) => !this.used.has(x.id) && x.id !== except);
+    if (!pool.length) { all.forEach((x) => this.used.delete(x.id)); pool = all.filter((x) => x.id !== except); if (!pool.length) pool = all; }
+    const base = pick(pool);
+    this.used.add(base.id);
+    const order = shuffle([0, 1, 2, 3].slice(0, base.options.length));
+    return { id: base.id, text: base.text, options: order.map((i) => base.options[i]), correct: order.indexOf(0) };
+  }
+
   useLifeline(playerId, type) {
+    if (this.hold) return;
     const p = this.byId(playerId);
     if (this.phase !== 'question' || !p || p !== this.current) return;
     const q = this.q;
@@ -323,6 +354,15 @@ class Game {
       this.clearTimer('answer');
       this.setTimer('audience', T.AUDIENCE, () => this.closeAudience());
       this.say(`${p.name} ביקש/ה עזרה מהקהל – כולם מצביעים!`, 'info');
+    } else if (type === 'swap') {
+      // שאלה חדשה במקום הנוכחית, עם זמן מלא. אפשר להחליף פעם אחת בתור.
+      p.lifelines.swap--;
+      const nq = this.pickQuestion(q.id);
+      this.q = { ...nq, hidden: [], chosen: null, revealed: false, deadline: Date.now() + T.ANSWER, pausedRemaining: null,
+        audience: { state: 'none', votes: {}, counts: null, endsAt: 0 }, used: { audience: false, fifty: false, swap: true }, challenge: q.challenge };
+      this.clearTimer('answer');
+      this.setTimer('answer', T.ANSWER, () => this.resolveAnswer(-1));
+      this.say(`${p.name} החליף/ה את השאלה – הנה שאלה חדשה!`, 'info');
     } else {
       p.lifelines.fifty--; q.used.fifty = true;
       const wrong = q.options.map((_, i) => i).filter((i) => i !== q.correct && !q.hidden.includes(i));
@@ -333,6 +373,7 @@ class Game {
   }
 
   vote(playerId, idx) {
+    if (this.hold) return;
     const p = this.byId(playerId);
     if (this.phase !== 'question' || !p || p === this.current) return;
     const a = this.q.audience;
@@ -365,6 +406,7 @@ class Game {
   }
 
   answer(playerId, idx) {
+    if (this.hold) return;
     const p = this.byId(playerId);
     if (this.phase !== 'question' || !p || p !== this.current) return;
     if (this.q.audience.state === 'open') return;
@@ -438,7 +480,7 @@ class Game {
     let reward = null;
     if (n >= ELEMENTS_FOR_REWARD) {
       if (lifelineTotal(p) >= MAX_LIFELINES) text += ` – ${p.name} כבר מחזיק/ה ${MAX_LIFELINES} גלגלי הצלה, אין מקום לעוד`;
-      else { reward = pick(['audience', 'fifty']); text += ` – גלגל הצלה חדש: ${reward === 'audience' ? 'שאל את הקהל' : '50:50'}!`; }
+      else { reward = pick(LIFELINES); text += ` – גלגל הצלה חדש: ${LL_NAME[reward]}!`; }
     }
     this.runEffect('collect', {
       icon: el.icon, text,
@@ -446,8 +488,8 @@ class Game {
         p.collected.push(p.pos);
         p.elements = n >= ELEMENTS_FOR_REWARD ? 0 : n;
         if (reward) {
-          p.lifelines[reward]++;
-          this.alert(p.id, 'surprise', `קיבלת גלגל הצלה חדש: ${reward === 'audience' ? 'שאל את הקהל' : '50:50'}!`);
+          p.lifelines[reward] = (p.lifelines[reward] | 0) + 1;
+          this.alert(p.id, 'surprise', `קיבלת גלגל הצלה חדש: ${LL_NAME[reward]}!`);
         }
         return 0;
       }
@@ -474,6 +516,7 @@ class Game {
   }
 
   surprise(playerId, opt, targetId, auto = false) {
+    if (this.hold && !auto) return;
     const p = this.current;
     if (this.phase !== 'choose' || !p || p.id !== playerId) return;
     let fx;
@@ -528,8 +571,8 @@ class Game {
       { k: 'skip', w: 12, icon: 'fa-hand', apply: () => { p.skip = true; sad('התור הבא שלך ידולג'); return 0; } },
       { k: 'slow', w: 12, icon: 'fa-hourglass-half', apply: () => { p.slow = true; sad('בתור הבא תתקדם/י רק חצי מהקוביות'); return 0; } },
       { k: 'loseLifeline', w: 10, ok: lifelineTotal(p) > 0, icon: 'fa-hand-back-fist', apply: () => {
-        const opts = ['audience', 'fifty'].filter((t) => p.lifelines[t] > 0); const t = pick(opts); p.lifelines[t]--;
-        sad(`איבדת גלגל הצלה: ${t === 'audience' ? 'שאל את הקהל' : '50:50'}`); return 0; } },
+        const opts = LIFELINES.filter((t) => p.lifelines[t] > 0); const t = pick(opts); p.lifelines[t]--;
+        sad(`איבדת גלגל הצלה: ${LL_NAME[t]}`); return 0; } },
       { k: 'loseElements', w: 8, ok: p.elements > 0, icon: 'fa-wind', apply: () => { p.elements = 0; sad('איבדת את האלמנטים שאספת'); return 0; } },
       { k: 'swapLast', w: 8, ok: !!last && last.pos < p.pos - 1, icon: 'fa-arrows-rotate', apply: () => {
         const a = p.pos, b2 = last.pos; p.pos = b2; last.pos = a;
@@ -596,6 +639,7 @@ class Game {
   // חזרה למסך הראשי (לובי) בכל שלב במשחק: מפסיקים את המשחק, מאפסים התקדמות,
   // וכל השחקנים שהצטרפו נשארים ברשימה (גם מי שמנותק כרגע), כדי להתחיל מחדש.
   toLobby() {
+    this.hold = false; this.holdAt = null;
     this.clearAll();
     if (this.gameId && this.phase !== 'finished' && this.phase !== 'lobby') this.db.abandonGame(this.gameId);
     this.players.forEach(resetPlayer);
@@ -607,6 +651,7 @@ class Game {
   }
 
   restart(byPlayerId) {
+    this.hold = false; this.holdAt = null;
     if (byPlayerId && byPlayerId !== this.hostId) return;
     this.clearAll();
     this.players = this.players.filter((p) => p.connected);
@@ -661,6 +706,7 @@ class Game {
         skip: p.skip, freePass: !!p.freePass, slow: !!p.slow, elements: p.elements, lifelines: p.lifelines, correct: p.correct, wrong: p.wrong
       })),
       turnPlayerId: cur && this.phase !== 'lobby' ? cur.id : null,
+      onHold: !!this.hold, holdAt: this.holdAt || null,
       hostId: this.hostId,
       dice: this.phase === 'lobby' ? null : this.dice, rollId: this.rollId,
       question, effect: this.effect, banner: this.banner, dir: this.dir,
@@ -675,4 +721,4 @@ class Game {
   }
 }
 
-module.exports = { Game, buildBoard, boardLength, colorFor, ELEMENTS, THEMES, MAX_PLAYERS, MAX_LIFELINES, cleanName };
+module.exports = { LIFELINES, Game, buildBoard, boardLength, colorFor, ELEMENTS, THEMES, MAX_PLAYERS, MAX_LIFELINES, cleanName };
