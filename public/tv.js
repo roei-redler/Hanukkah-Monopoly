@@ -584,6 +584,33 @@ function startAutoRestart() {
 function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } $('againHint').textContent = ''; }
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
+
+// ======================= מדריך "איך משחקים?" =======================
+// קצר ופשוט – לכל הגילאים. האלמנטים לאיסוף נלקחים מהנושא שנבחר.
+function guideHtml(s) {
+  const th = s && s.theme;
+  const els = th && th.elements ? Object.values(th.elements) : [];
+  const elIcons = els.map((e) => I(e.icon.replace(/^fa-/, ''))).join(' ');
+  const elNames = els.map((e) => e.name).join(', ');
+  const card = (icon, title, lines, cls = '') => `<div class="g-card ${cls}"><div class="g-ic">${I(icon)}</div><div><h2>${title}</h2>${lines.map((l) => `<p>${l}</p>`).join('')}</div></div>`;
+  return [
+    card('flag-checkered', 'המטרה', ['להגיע <b>ראשונים</b> למשבצת הסיום.', 'מי שמגיע ראשון – מנצח!']),
+    card('qrcode', 'מצטרפים', ['סורקים את הקוד במצלמת הטלפון.', 'לחיצה על השם למעלה בטלפון – משנה אותו.']),
+    card('dice', 'תור', ['הקוביות נזרקות לבד.', 'עונים על שאלה בטלפון – יש <b>30 שניות</b>.', '<b>נכון</b> – מתקדמים לפי הקוביות. <b>טעות</b> – נשארים במקום.']),
+    card('mobile-screen', 'מה עושים בטלפון', ['כשהתור שלכם – בוחרים תשובה.', 'כשמישהו מבקש עזרה – מצביעים.', 'מקבלים הודעה על הפתעות ומלכודות.']),
+    card('life-ring', 'גלגלי הצלה', [`${I('users')} <b>שאל את הקהל</b> – כולם מצביעים, ורואים מה בחרו.`, `${I('scissors')} <b>50:50</b> – שתי תשובות לא נכונות נעלמות.`, 'בהתחלה יש אחד מכל סוג.'], 'g-good'),
+    card('star', 'אלמנטים לאיסוף', [`<span class="g-els">${elIcons}</span>`, `על חלק מהמשבצות יש ${esc(elNames || 'אלמנטים')}.`, 'אוספים <b>3</b> – מקבלים גלגל הצלה נוסף (עד 4).'], 'g-good'),
+    card('gift', 'משבצת הפתעה', ['בוחרים בטלפון אחת מ-4:', 'מכשול לשחקן אחר · קפיצה 5 קדימה · פטור משאלה בתור הבא · היפוך סדר התורות.'], 'g-good'),
+    card('triangle-exclamation', 'משבצת מלכודת', ['משהו לא נעים קורה: חוזרים אחורה, מדלגים על תור, מתקדמים רק חצי, מאבדים גלגל הצלה או אלמנטים, או מתחלפים עם האחרון.', `${I('skull-crossbones')} <b>מלכודת אתגר</b> – עונים נכון וניצלים!`], 'g-bad'),
+    card('trophy', 'בסוף', ['מוצגת טבלה עם כל השחקנים והמקומות.', 'בהצלחה ושיהיה כיף!'])
+  ].join('');
+}
+const guideOpen = () => !$('guide').classList.contains('hidden');
+function openGuide() { $('guideBody').innerHTML = guideHtml(S); $('guide').classList.remove('hidden'); }
+function closeGuide() { $('guide').classList.add('hidden'); }
+$('guideBtn').onclick = () => (guideOpen() ? closeGuide() : openGuide());
+$('guideClose').onclick = closeGuide;
+$('guide').addEventListener('click', (e) => { if (e.target.id === 'guide') closeGuide(); });
 $('themePick').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b && canControl) sendWs({ t: 'theme', id: b.dataset.theme }); });
 // הסרת שחקן מזויף/מטריד מהלובי: לחיצה ראשונה מסמנת באדום, לחיצה שנייה תוך 4 שניות מסירה
 let kickArm = null, kickT = null;
@@ -603,6 +630,8 @@ $('menuBtn').onclick = openConfirm;
 $('lobbyNo').onclick = closeConfirm;
 $('lobbyYes').onclick = () => { closeConfirm(); sendWs({ t: 'lobby' }); };
 addEventListener('keydown', (e) => {
+  if (guideOpen()) { if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'h' || e.key === 'H' || e.key === '?') { e.preventDefault(); closeGuide(); } return; }
+  if (e.key === 'h' || e.key === 'H' || e.key === '?') { openGuide(); return; }
   if (confirmOpen()) {
     if (e.key === 'Enter') { closeConfirm(); sendWs({ t: 'lobby' }); }
     else if (e.key === 'Escape' || e.key === 'Backspace') closeConfirm();

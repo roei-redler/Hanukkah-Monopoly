@@ -18,7 +18,10 @@
 
 <aside id="players"></aside>
 
-<button id="menuBtn" class="hidden" type="button"><i class="fa-solid fa-house"></i> מסך ראשי <small>(Esc)</small></button>
+<div id="cornerBtns">
+  <button id="guideBtn" type="button"><i class="fa-solid fa-circle-question"></i> איך משחקים? <small>(H)</small></button>
+  <button id="menuBtn" class="hidden" type="button"><i class="fa-solid fa-house"></i> מסך ראשי <small>(Esc)</small></button>
+</div>
 
 <div id="diceChip" class="hidden"></div>
 <div id="stepChip" class="hidden"></div>
@@ -67,6 +70,14 @@
     <h1 style="font-size:7vh">לחזור למסך הראשי?</h1>
     <p>המשחק הנוכחי יופסק וההתקדמות תימחק. כל השחקנים שהצטרפו יישארו ברשימה, ואפשר להתחיל משחק חדש.</p>
     <div class="btn-row"><button id="lobbyYes" class="big-btn" type="button">כן, חזרה למסך הראשי <small>(Enter)</small></button><button id="lobbyNo" class="big-btn alt" type="button">ביטול <small>(Esc)</small></button></div>
+  </div>
+</section>
+
+<section id="guide" class="hidden" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+  <div class="g-wrap">
+    <div class="g-head"><h1 id="guideTitle"><i class="fa-solid fa-book-open"></i> איך משחקים?</h1><button id="guideClose" type="button" aria-label="סגירה"><i class="fa-solid fa-xmark"></i></button></div>
+    <div id="guideBody" class="g-grid"></div>
+    <p class="g-foot">לסגירה: לחיצה על X או על Esc. המשחק ממשיך ברקע.</p>
   </div>
 </section>
 

@@ -174,3 +174,30 @@ body.viewer #startBtn, body.viewer #menuBtn, body.viewer #againBtn { display: no
 body.viewer #themePick .th:not(.on) { display: none; }
 #question.challenge { border-color: #ff6b6b; box-shadow: 0 0 40px #ff6b6b66; }
 #question.challenge #qWho { color: #ff9b9b; }
+
+/* כפתורי הפינה: מדריך + מסך ראשי */
+#top { padding-left: 25vw; }
+#cornerBtns { position: fixed; top: 1.4vh; left: 1.4vw; z-index: 12; display: flex; gap: .6vw; }
+#cornerBtns #menuBtn { position: static; }
+#guideBtn { font: inherit; font-size: 2.4vh; font-weight: 800; color: #2a1a00; cursor: pointer; padding: 1vh 1.4vw; border-radius: 3vh;
+  background: var(--accent, #ffd23f); border: 2px solid #fff; box-shadow: 0 0 14px #0006; }
+#guideBtn small { font-size: .6em; font-weight: 600; opacity: .75; }
+
+/* חלון המדריך – גדול וברור, בלי גלילה במסך 16:9 */
+#guide { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #13306fee, #050c26f5); }
+#guide .g-wrap { width: min(94vw, 1800px); }
+#guide .g-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.6vh; }
+#guide h1 { font-size: 5.4vh; color: var(--accent, #ffd23f); }
+#guideClose { font: inherit; font-size: 4vh; width: 7vh; height: 7vh; border-radius: 50%; border: 2px solid #fff8; background: #ffffff1f; color: #fff; cursor: pointer; }
+#guide .g-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.4vh 1.2vw; }
+#guide .g-card { display: flex; gap: 1vw; align-items: flex-start; padding: 1.6vh 1.2vw; border-radius: 2.4vh; background: #ffffff14; border: 2px solid #ffffff2a; }
+#guide .g-card.g-good { border-color: #5dffa066; } #guide .g-card.g-bad { border-color: #ff7b7b88; }
+#guide .g-ic { font-size: 4.6vh; width: 6vh; text-align: center; color: var(--accent, #ffd23f); flex: none; }
+#guide .g-good .g-ic { color: #5dffa0; } #guide .g-bad .g-ic { color: #ff8a8a; }
+#guide h2 { font-size: 3vh; margin-bottom: .6vh; }
+#guide p { font-size: 2.25vh; line-height: 1.4; opacity: .95; margin-bottom: .3vh; }
+#guide p i { color: var(--accent, #ffd23f); }
+#guide .g-els { font-size: 3vh; letter-spacing: .6vw; color: #5dffa0; }
+#guide .g-foot { text-align: center; margin-top: 1.6vh; font-size: 2.2vh; opacity: .75; }
+#cornerBtns { z-index: 30; }   /* מעל הלובי ומסך הסיום (20), מתחת לאישור (40) ולמדריך (45) */
