@@ -97,11 +97,13 @@
   function onAlert(m) {
     if (m.kind === 'skip') { sadSound(); buzz([300, 100, 300, 100, 500]); toast(m.text, 5000, 'skull-crossbones'); }
     else if (m.kind === 'surprise') { happySound(); buzz([100, 50, 100]); toast(m.text, 3500, 'gift'); }
+    else if (m.kind === 'trap') { sadSound(); buzz([200, 80, 200]); toast(m.text, 4000, 'skull-crossbones'); }
   }
 
   // ---------- מצב ----------
   function onState(s) {
     const prev = S; S = s; offset = s.now - Date.now();
+    if (s.theme) document.title = s.theme.title;
     const me = s.players.find((p) => p.id === you);
     if (me) { $('nameTxt').textContent = me.name; $('dot').style.background = me.color; store('hm_name', me.name); myNameLocal = me.name; }
     const key = s.phase + ':' + s.turnPlayerId + ':' + (s.question ? s.question.id : '') + ':' + s.rollId;
@@ -121,7 +123,7 @@
     const banner = s.banner ? `<div class="bn ${s.banner.kind}">${esc(s.banner.text)}</div>` : '';
 
     if (s.phase === 'lobby') {
-      h = `<div class="card"><h2>${I('hand')} ברוכים הבאים!</h2><p class="muted" style="margin:6px 0 10px">השם שלך מופיע למעלה – לחצו עליו כדי לשנות.</p>
+      h = `<div class="card"><h2>${s.theme ? I(s.theme.icon.replace(/^fa-/, '')) : I('hand')} ברוכים הבאים ל${esc(s.theme ? s.theme.title : 'משחק')}!</h2><p class="muted" style="margin:6px 0 10px">השם שלך מופיע למעלה – לחצו עליו כדי לשנות.</p>
         <p style="margin:0 0 8px;font-weight:800">${L(s.players.length)} שחקנים</p>
         <div class="list${s.players.length > 12 ? ' small' : ''}">${s.players.map((p) => `<span class="chip${p.id === you ? ' me' : ''}"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('')}</div></div>
         <div class="bn">${I('tv')} ממתינים שהמשחק יתחיל מהמסך הגדול…</div>`;
@@ -134,7 +136,7 @@
     } else if (s.phase === 'paused') {
       h = `<div class="center"><div class="spin">${I('menorah')}</div><p>המשחק נטען מחדש…</p></div>`;
     } else {
-      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
+      h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${me.slow ? ' · ' + I('hourglass-half') + ' מעוכב/ת – חצי מהקוביות' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
     }
     app.innerHTML = h;
     wire();
@@ -149,6 +151,7 @@
   function statusBox(me, mine, cur) {
     const s = S;
     if (mine && s.phase === 'rolling') return `<div class="turnbox">${I('dice')} התור שלך! הקוביות נזרקות…</div>`;
+    if (mine && s.phase === 'question' && s.question && s.question.challenge) return `<div class="turnbox" style="background:linear-gradient(#ff8a8a,#d63c3c);color:#fff">${I('skull-crossbones')} מלכודת אתגר! ענו נכון כדי להינצל</div>`;
     if (mine && s.phase === 'question') return `<div class="turnbox">התור שלך – ענו נכון כדי להתקדם!</div>`;
     if (!mine && cur) return `<div class="bn">התור של <b>${esc(cur.name)}</b></div>`;
     return '';

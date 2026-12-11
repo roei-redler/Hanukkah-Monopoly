@@ -196,6 +196,7 @@ async function main(dbOverride) {
       case 'start': if (c.role === 'tv') await game.start(null); else if (c.playerId) send(c, { t: 'toast', text: 'את המשחק מתחילים רק מהמסך הגדול' }); return;
       case 'restart': if (c.role === 'tv') game.restart(null); else if (c.playerId) send(c, { t: 'toast', text: 'משחק חדש מתחיל רק מהמסך הגדול' }); return;
       case 'lobby': if (c.role === 'tv') game.toLobby(); else if (c.playerId) send(c, { t: 'toast', text: 'חזרה למסך הראשי אפשרית רק מהמסך הגדול' }); return;
+      case 'theme': if (c.role === 'tv' && typeof m.id === 'string') game.setTheme(m.id); return;   // בחירת נושא – רק ממסך המשחק
       case 'kick': {
         if (c.role !== 'tv' || !Number.isInteger(m.id)) return;
         const dev = game.kick(m.id);

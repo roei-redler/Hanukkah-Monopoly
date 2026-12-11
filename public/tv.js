@@ -86,7 +86,8 @@ function faChar(cls) {
 function tileTexture(i, type) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  const base = { start: '#2fbf71', finish: '#f5b700', trap: '#d6333f', surprise: '#f2a900', normal: i % 2 ? '#eaf1ff' : '#3a6fe6' }[type];
+  const th = (S && S.theme) || { tiles: ['#3a6fe6', '#eaf1ff'], icon: 'fa-menorah' };
+  const base = { start: '#2fbf71', finish: '#f5b700', trap: '#d6333f', surprise: '#f2a900', normal: i % 2 ? th.tiles[1] : th.tiles[0] }[type];
   g.fillStyle = base; g.fillRect(0, 0, 256, 256);
   g.strokeStyle = '#ffffff88'; g.lineWidth = 10; g.strokeRect(8, 8, 240, 240);
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
@@ -94,7 +95,7 @@ function tileTexture(i, type) {
   g.fillStyle = dark ? '#16307a' : '#fff';
   if (type === 'normal') { g.font = '900 100px sans-serif'; g.fillText(String(i), 128, 150); }
   else {
-    const icon = faChar({ start: 'fa-flag-checkered', finish: 'fa-menorah', trap: 'fa-triangle-exclamation', surprise: 'fa-gift' }[type]);
+    const icon = faChar({ start: 'fa-flag-checkered', finish: th.icon, trap: 'fa-triangle-exclamation', surprise: 'fa-gift' }[type]);
     const label = { start: 'התחלה', finish: 'סיום', trap: 'מלכודת', surprise: 'הפתעה' }[type];
     g.font = '900 100px "Font Awesome 7 Free"'; g.fillText(icon, 128, 100);
     g.font = '900 54px sans-serif'; g.fillStyle = type === 'surprise' ? '#4a2c00' : '#fff'; g.fillText(label, 128, 190);
@@ -104,7 +105,25 @@ function tileTexture(i, type) {
 }
 
 // דגמי אלמנטי חנוכה קטנים שמוצבים על המשבצות
+// מטבע מסתובב עם אייקון (לאלמנטים של נושאים שאין להם דגם תלת-ממדי)
+function iconTexture(icon, fg, bg) {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = bg; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill();
+  g.strokeStyle = '#ffffffcc'; g.lineWidth = 6; g.beginPath(); g.arc(64, 64, 56, 0, 7); g.stroke();
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 64px "Font Awesome 7 Free"'; g.fillText(faChar(icon), 64, 68);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function makeIconCoin(icon, color, size = 1) {
+  const g = new THREE.Group();
+  const face = new THREE.MeshStandardMaterial({ map: iconTexture(icon, '#ffffff', color), roughness: .4, metalness: .2 });
+  const rim = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .7, roughness: .3 });
+  const coin = new THREE.Mesh(new THREE.CylinderGeometry(.48 * size, .48 * size, .12 * size, 28), [rim, face, face]);
+  coin.rotation.x = Math.PI / 2; coin.position.y = .6 * size; g.add(coin);
+  return g;
+}
 function makeElement(key) {
+  const th = S && S.theme;
+  if (th && th.id !== 'hanukkah' && th.elements && th.elements[key]) return makeIconCoin(th.elements[key].icon, th.tiles[0]);
   const g = new THREE.Group();
   const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .45, ...o });
   const flame = () => { const f = new THREE.Mesh(new THREE.SphereGeometry(.13, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffa51f })); f.scale.set(.7, 1.5, .7); return f; };
@@ -168,11 +187,30 @@ function buildBoard(b) {
       boardGroup.add(el); itemMeshes.push(el);
     }
   }
-  buildMenorah();
+  if (S && S.theme && S.theme.center !== 'menorah') buildIconCenter(S.theme); else buildMenorah();
   boardId = b.id;
 }
 
+function buildIconCenter(th) {
+  const g = new THREE.Group();
+  const gold = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .8, roughness: .25, emissive: 0x3a2800 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.1, .8, 32), gold); base.position.y = -.4; g.add(base);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.3, .45, 2.6, 16), gold); stem.position.y = 1.1; g.add(stem);
+  const disc = makeIconCoin(th.icon, th.tiles[0], 5.2); disc.position.y = .1; disc.userData.spin = true; g.add(disc);
+  g.userData.disc = disc;
+  for (let k = 0; k < 9; k++) {   // 9 אורות סביב הבסיס – נדלקים לפי התקדמות המוביל (כמו נרות החנוכייה)
+    const a = (k / 9) * Math.PI * 2;
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(.26, 12, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(th.accent || '#ffd23f') }));
+    lamp.position.set(Math.cos(a) * 2.75, .15, Math.sin(a) * 2.75); lamp.visible = false; g.add(lamp); flames.push(lamp);
+  }
+  g.scale.setScalar(Math.max(.5, Math.min(1.5, geo.inner / 8.2)));
+  centerDisc = disc;
+  boardGroup.add(g);
+}
+let centerDisc = null;
+
 function buildMenorah() {
+  centerDisc = null;
   const g = new THREE.Group();
   const gold = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .8, roughness: .25, emissive: 0x4a3200 });
   const base = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3, .8, 24), gold); base.position.y = -.4; g.add(base);
@@ -280,7 +318,7 @@ function updateDice(now) {
 function onState(s) {
   const prev = S; S = s;
   clockOffset = s.now - Date.now();
-  const newBoard = s.board.id !== boardId;
+  const newBoard = s.board.id !== boardId || (prev && prev.theme && s.theme && prev.theme.id !== s.theme.id);
   if (newBoard) buildBoard(s.board);
   syncPlayers(newBoard);
   renderHud(prev);
@@ -324,8 +362,18 @@ function renderHud(prev) {
     return `<div class="pl ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}">
       <span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span>
       <span class="ll"><span class="${l.audience ? '' : 'used'}">${I('users')} ${L(l.audience)}</span> <span class="${l.fifty ? '' : 'used'}">${I('scissors')} ${L(l.fifty)}</span></span>
-      <span class="meta">${I('fire-flame-curved')} ${L(p.elements + '/' + s.elementsNeeded)} · ${L(p.pos + '/' + (s.board.len - 1))}${p.skip ? ' ' + I('forward-step') : ''}${p.freePass ? ' ' + I('ticket') : ''}</span></div>`;
+      <span class="meta">${I('fire-flame-curved')} ${L(p.elements + '/' + s.elementsNeeded)} · ${L(p.pos + '/' + (s.board.len - 1))}${p.skip ? ' ' + I('forward-step') : ''}${p.slow ? ' ' + I('hourglass-half') : ''}${p.freePass ? ' ' + I('ticket') : ''}</span></div>`;
   }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
+  // נושא: כותרות, ובלובי – כפתורי בחירה
+  if (s.theme) {
+    $('logo').innerHTML = `${I(s.theme.icon.replace(/^fa-/, ''))} <span id="logoTxt">${esc(s.theme.title)}</span>`;
+    $('lobbyTitle').innerHTML = `${I(s.theme.icon.replace(/^fa-/, ''))} ${esc(s.theme.title)}`;
+    document.title = s.theme.title + ' – מסך המשחק';
+    document.documentElement.style.setProperty('--accent', s.theme.accent || '#ffd23f');
+  }
+  if (inLobby && s.themes) {
+    $('themePick').innerHTML = s.themes.map((t) => `<button type="button" class="th${s.theme && t.id === s.theme.id ? ' on' : ''}" data-theme="${t.id}">${I(t.icon.replace(/^fa-/, ''))} ${esc(t.name)}</button>`).join('');
+  }
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
   $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
@@ -389,7 +437,8 @@ function renderQuestion() {
   box.classList.toggle('hidden', !show);
   if (!show) { lastQId = null; return; }
   const cur = s.players.find((p) => p.id === s.turnPlayerId);
-  $('qWho').innerHTML = `${I('circle-question')} השאלה של ${esc(cur ? cur.name : '')}`;
+  $('qWho').innerHTML = q.challenge ? `${I('skull-crossbones')} מלכודת אתגר – ${esc(cur ? cur.name : '')} חייב/ת לענות נכון כדי להינצל` : `${I('circle-question')} השאלה של ${esc(cur ? cur.name : '')}`;
+  box.classList.toggle('challenge', !!q.challenge);
   $('qText').textContent = q.text;
   const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;
   $('qOptions').innerHTML = q.options.map((o, i) => {
@@ -480,6 +529,7 @@ function frame(now) {
   } else chip.classList.add('hidden');
   // נרות במנורה המרכזית לפי ההתקדמות של המוביל
   const lit = !S || S.phase === 'lobby' ? 9 : Math.min(9, 1 + Math.floor((leaderPos / Math.max(1, N - 1)) * 8));
+  if (centerDisc) centerDisc.rotation.y = time * .6;
   itemMeshes.forEach((m) => { m.rotation.y = time * 1.2 + m.userData.ph; m.position.y = m.userData.baseY + 0.12 + Math.sin(time * 2 + m.userData.ph) * 0.1; });
   flames.forEach((f, i) => { const order = i === 4 ? 0 : (i < 4 ? i + 1 : i); f.visible = order < lit || (S && S.phase === 'finished'); f.scale.y = 1.5 + Math.sin(time * 12 + i) * .25; });
 
@@ -534,6 +584,7 @@ function startAutoRestart() {
 function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } $('againHint').textContent = ''; }
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
+$('themePick').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b && canControl) sendWs({ t: 'theme', id: b.dataset.theme }); });
 // הסרת שחקן מזויף/מטריד מהלובי: לחיצה ראשונה מסמנת באדום, לחיצה שנייה תוך 4 שניות מסירה
 let kickArm = null, kickT = null;
 $('lobbyPlayers').addEventListener('click', (e) => {
@@ -558,6 +609,11 @@ addEventListener('keydown', (e) => {
     return;
   }
   if ((e.key === 'Escape' || e.key === 'm' || e.key === 'M') && S && S.phase !== 'lobby') { openConfirm(); return; }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S && S.phase === 'lobby' && S.themes && canControl) {
+    const ids = S.themes.map((t) => t.id), i = ids.indexOf(S.theme.id);
+    const n = (i + (e.key === 'ArrowLeft' ? 1 : -1) + ids.length) % ids.length;   // RTL: שמאלה = הבא
+    sendWs({ t: 'theme', id: ids[n] }); return;
+  }
   if (e.key === 'Enter' && S) { if (S.phase === 'lobby') sendWs({ t: 'start' }); else if (S.phase === 'finished') sendWs({ t: 'restart' }); }
   if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
 });

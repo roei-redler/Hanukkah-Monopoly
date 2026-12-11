@@ -1,6 +1,6 @@
 // שכבת מסד הנתונים (PostgreSQL). אם DATABASE_URL לא מוגדר – המשחק עובד בזיכרון בלבד.
 const crypto = require('crypto');
-const SEED = require('./questions');
+const SEED = require('./questions');   // { hanukkah: [...], purim: [...], ... }
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS questions (
@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS answer_log (
 );
 `;
 
-const hashOf = (text) => crypto.createHash('sha1').update(text).digest('hex');
+// חנוכה נשמר עם הגיבוב המקורי (טקסט בלבד) כדי לא לשכפל שאלות קיימות במסד; נושאים חדשים – נושא+טקסט
+const hashOf = (theme, text) => crypto.createHash('sha1').update(theme === 'hanukkah' ? text : theme + '|' + text).digest('hex');
+const seedRows = () => Object.entries(SEED).flatMap(([theme, list]) => list.map(([text, options]) => ({ theme, text, options })));
 
 async function createDb(poolOverride) {
   let pool = poolOverride;
@@ -62,10 +64,13 @@ async function createDb(poolOverride) {
     }
   }
   await pool.query(SCHEMA);
-  for (const [text, options] of SEED) {
+  // הרחבת הטבלה לנושאים (בטוח להריץ שוב)
+  try { await pool.query("ALTER TABLE questions ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'hanukkah'"); }
+  catch (e) { console.warn('[db] theme column:', e.message); }
+  for (const { theme, text, options } of seedRows()) {
     await pool.query(
-      'INSERT INTO questions(hash,text,options) VALUES($1,$2,$3) ON CONFLICT (hash) DO NOTHING',
-      [hashOf(text), text, JSON.stringify(options)]
+      'INSERT INTO questions(hash,text,options,theme) VALUES($1,$2,$3,$4) ON CONFLICT (hash) DO NOTHING',
+      [hashOf(theme, text), text, JSON.stringify(options), theme]
     );
   }
   console.log('[db] מחובר ומוכן');
@@ -77,8 +82,8 @@ async function createDb(poolOverride) {
   return {
     persistent: true,
     loadQuestions: async () => {
-      const { rows } = await pool.query('SELECT id,text,options FROM questions WHERE active ORDER BY id');
-      return rows.map((r) => ({ id: r.id, text: r.text, options: r.options }));
+      const { rows } = await pool.query('SELECT id,text,options,theme FROM questions WHERE active ORDER BY id');
+      return rows.map((r) => ({ id: r.id, text: r.text, options: r.options, theme: r.theme || 'hanukkah' }));
     },
     upsertPlayer: safe('upsertPlayer', (deviceId, fp, name, ua) => pool.query(
       `INSERT INTO players(device_id,fingerprint,name,user_agent) VALUES($1,$2,$3,$4)
@@ -119,7 +124,7 @@ function memoryDb() {
   let gid = 0;
   return {
     persistent: false,
-    loadQuestions: async () => SEED.map(([text, options], i) => ({ id: i + 1, text, options })),
+    loadQuestions: async () => seedRows().map((q, i) => ({ id: i + 1, ...q })),
     upsertPlayer: async (d, fp, name) => { players.set(d, { name }); },
     getPlayer: async (d) => players.get(d) || null,
     createGame: async () => ++gid,

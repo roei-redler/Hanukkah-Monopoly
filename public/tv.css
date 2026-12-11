@@ -165,3 +165,12 @@ body.viewer #startBtn, body.viewer #menuBtn, body.viewer #againBtn { display: no
 #lobbyPlayers .chip { cursor: pointer; }
 #lobbyPlayers .chip.arm { background: #b81f1f; outline: 2px solid #ff9b9b; }
 #lobbyPlayers .chip.arm::after { content: ' – לחצו שוב להסרה'; font-size: .8em; }
+
+/* בורר נושאים בלובי */
+#themePick { display: flex; flex-wrap: wrap; gap: 1vh .8vw; }
+#themePick .th { font: inherit; font-size: 2.6vh; font-weight: 800; color: #fff; cursor: pointer; padding: 1vh 1.6vw; border-radius: 3vh;
+  background: #ffffff1a; border: 2px solid #ffffff44; }
+#themePick .th.on { background: var(--accent, #ffd23f); color: #2a1a00; border-color: #fff; box-shadow: 0 0 18px var(--accent, #ffd23f); }
+body.viewer #themePick .th:not(.on) { display: none; }
+#question.challenge { border-color: #ff6b6b; box-shadow: 0 0 40px #ff6b6b66; }
+#question.challenge #qWho { color: #ff9b9b; }

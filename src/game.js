@@ -1,5 +1,6 @@
 // מנוע המשחק – מקור האמת היחיד למצב המשחק. כל הלוגיקה בצד השרת.
 const crypto = require('crypto');
+const { THEMES, DEFAULT_THEME, themeOf, themeList } = require('./themes');
 
 const MAX_PLAYERS = 50;               // עד 50 שחקנים, כל אחד כלי נפרד על הלוח
 const MAX_LIFELINES = 4;               // סך גלגלי ההצלה המקסימלי לשחקן
@@ -37,7 +38,7 @@ const ELEMENTS = {
   latke: { icon: 'fa-bread-slice', name: 'לביבה' },
   oil: { icon: 'fa-oil-can', name: 'פך שמן' }
 };
-const ELEMENT_KEYS = Object.keys(ELEMENTS);
+// ELEMENTS נשאר לתאימות (אלמנטי חנוכה); בפועל האלמנטים נלקחים מהנושא הפעיל (src/themes.js)
 
 const T = {
   ROLL: 3800,
@@ -78,7 +79,8 @@ function boardLength(players) {
 }
 
 let boardSeq = 0;
-function buildBoard(players) {
+function buildBoard(players, themeId = DEFAULT_THEME) {
+  const ELEMENT_KEYS = Object.keys(themeOf(themeId).elements);
   const len = boardLength(players);
   const types = Array(len).fill('normal');
   types[0] = 'start'; types[len - 1] = 'finish';
@@ -99,7 +101,7 @@ const typeChars = { start: 's', normal: 'n', trap: 't', surprise: 'u', finish: '
 
 const freshLifelines = () => ({ audience: 1, fifty: 1 });
 const lifelineTotal = (p) => p.lifelines.audience + p.lifelines.fifty;
-const resetPlayer = (p) => { p.correct = 0; p.wrong = 0; p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
+const resetPlayer = (p) => { p.slow = false; p.correct = 0; p.wrong = 0; p.pos = 0; p.skip = false; p.freePass = false; p.elements = 0; p.collected = []; p.lifelines = freshLifelines(); };
 
 class Game {
   constructor(db, hooks = {}) {
@@ -125,7 +127,8 @@ class Game {
     this.dir = 1;
     this.choice = null;
     this.startedAt = null;
-    this.board = buildBoard(4);
+    this.theme = DEFAULT_THEME;    // נושא המשחק (חג/מועד) – נבחר במסך הפתיחה
+    this.board = buildBoard(4, this.theme);
   }
 
   get len() { return this.board.len; }
@@ -146,6 +149,7 @@ class Game {
       this.turn = Math.min(s.turn || 0, this.players.length - 1);
       this.used = new Set(s.used || []);
       this.dir = s.dir === -1 ? -1 : 1;
+      this.theme = THEMES[s.theme] ? s.theme : DEFAULT_THEME;
       this.startedAt = s.startedAt || Date.now();
       this.phase = 'paused';
       console.log(`[game] שוחזר משחק #${open.id} עם ${this.players.length} שחקנים`);
@@ -216,7 +220,7 @@ class Game {
     this.players = this.players.filter((p) => p.connected);
     if (!this.players.length) return;
     this.players.forEach(resetPlayer);
-    this.board = buildBoard(this.players.length);   // אורך הלוח לפי מספר השחקנים
+    this.board = buildBoard(this.players.length, this.theme);   // אורך הלוח לפי מספר השחקנים
     this.used = new Set(); this.winnerId = null; this.extraTurn = false; this.dir = 1;
     this.startedAt = Date.now();
     this.starting = true;
@@ -264,13 +268,13 @@ class Game {
       board: { len: this.board.len, types: this.board.types, items: this.board.items },
       players: this.players.map(({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong }) =>
         ({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong })),
-      turn: this.turn, used: [...this.used], dir: this.dir, startedAt: this.startedAt
+      turn: this.turn, used: [...this.used], dir: this.dir, startedAt: this.startedAt, theme: this.theme
     });
   }
 
-  askQuestion() {
+  askQuestion(opts = {}) {
     const cp = this.current;
-    if (cp.freePass) {
+    if (cp.freePass && !opts.challenge) {
       cp.freePass = false;
       const steps = this.dice[0] + this.dice[1];
       this.effect = { type: 'surprise', icon: 'fa-ticket', text: `${cp.name} פטור/ה משאלה בתור הזה – מתקדם/ת ${steps} משבצות!` };
@@ -280,8 +284,11 @@ class Game {
       return this.setTimer('effect', 3000, () => this.moveBy(steps));
     }
     if (!this.questions.length) { this.say('אין שאלות במסד!', 'bad'); return this.endTurn(); }
-    let pool = this.questions.filter((x) => !this.used.has(x.id));
-    if (!pool.length) { this.used.clear(); pool = this.questions; }
+    // רק שאלות של הנושא שנבחר (אם יש פחות מ-4 – כל המאגר)
+    let all = this.questions.filter((x) => (x.theme || DEFAULT_THEME) === this.theme);
+    if (all.length < 4) all = this.questions;
+    let pool = all.filter((x) => !this.used.has(x.id));
+    if (!pool.length) { all.forEach((x) => this.used.delete(x.id)); pool = all; }
     const base = pick(pool);
     this.used.add(base.id);
     const order = shuffle([0, 1, 2, 3].slice(0, base.options.length));
@@ -291,10 +298,10 @@ class Game {
       id: base.id, text: base.text, options, correct, hidden: [], chosen: null, revealed: false,
       deadline: Date.now() + T.ANSWER, pausedRemaining: null,
       audience: { state: 'none', votes: {}, counts: null, endsAt: 0 },
-      used: { audience: false, fifty: false }
+      used: { audience: false, fifty: false }, challenge: !!opts.challenge
     };
     this.phase = 'question';
-    this.say(`${cp.name}, ענו על השאלה כדי להתקדם!`);
+    this.say(opts.challenge ? `מלכודת אתגר! ${cp.name}, ענו נכון כדי להינצל` : `${cp.name}, ענו על השאלה כדי להתקדם!`);
     this.setTimer('answer', T.ANSWER, () => this.resolveAnswer(-1));
     this.changed();
   }
@@ -373,11 +380,23 @@ class Game {
     if (ok) p.correct++; else p.wrong++;
     this.phase = 'reveal';
     const steps = this.dice[0] + this.dice[1];
-    if (idx === -1) this.say(`נגמר הזמן! התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
-    else if (ok) this.say(`נכון! ${p.name} מתקדם/ת ${steps} משבצות`, 'good');
+    if (q.challenge) {
+      this.say(ok ? `ניצלת! ${p.name} השתחרר/ה מהמלכודת ונשאר/ת במקום` : `לא הצלחת להינצל – ${p.name} חוזר/ת 4 משבצות. התשובה: ${q.options[q.correct]}`, ok ? 'good' : 'bad');
+      if (!ok) this.alert(p.id, 'skip', 'לא הצלחת להינצל מהמלכודת – 4 משבצות אחורה');
+    }
+    else if (idx === -1) this.say(`נגמר הזמן! התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
+    else if (ok) this.say(`נכון! ${p.name} מתקדם/ת ${p.slow ? Math.ceil(steps / 2) + ' משבצות (חצי – מעוכב/ת)' : steps + ' משבצות'}`, 'good');
     else this.say(`לא נכון… התשובה הנכונה: ${q.options[q.correct]}`, 'bad');
     this.db.logAnswer(this.gameId, p.deviceId, q.id, idx, ok, q.used);
     this.changed();
+    if (q.challenge) {
+      return this.setTimer('reveal', T.REVEAL, () => {
+        if (ok) return this.endTurn();
+        const dist = this.moveTo(p, p.pos - 4);
+        this.phase = 'moving'; this.changed();
+        this.setTimer('move', dist * T.STEP + T.AFTER_MOVE, () => this.endTurn());
+      });
+    }
     this.setTimer('reveal', T.REVEAL, () => (ok ? this.moveBy(steps) : this.endTurn()));
   }
 
@@ -389,6 +408,7 @@ class Game {
 
   moveBy(steps) {
     const p = this.current;
+    if (p.slow) { steps = Math.ceil(steps / 2); p.slow = false; }   // מלכודת "עיכוב": מתקדמים רק חצי
     const dist = this.moveTo(p, p.pos + steps);
     this.phase = 'moving';
     this.changed();
@@ -400,17 +420,21 @@ class Game {
     if (p.pos >= this.len - 1) return this.finish(p);
     const type = this.board.types[p.pos];
     if (type === 'surprise') return this.offerSurprise();
-    if (type === 'trap') return this.runEffect('trap', this.makeTrap(p));
+    if (type === 'trap') {
+      const fx = this.makeTrap(p);
+      if (fx.challenge) return this.trapChallenge(p, fx);
+      return this.runEffect('trap', fx);
+    }
     const item = this.board.items[p.pos];
     if (item && !p.collected.includes(p.pos)) return this.collect(p, item);
     this.endTurn();
   }
 
-  // ---- אלמנטי חנוכה: 3 אלמנטים = גלגל הצלה חדש ----
+  // ---- אלמנטים של הנושא: 3 אלמנטים = גלגל הצלה חדש ----
   collect(p, key) {
-    const el = ELEMENTS[key];
+    const el = themeOf(this.theme).elements[key] || ELEMENTS[key] || { name: 'אלמנט', icon: 'fa-star' };
     const n = p.elements + 1;
-    let text = `${p.name} אסף/ה ${el.icon} ${el.name}! (${Math.min(n, ELEMENTS_FOR_REWARD)}/${ELEMENTS_FOR_REWARD})`;
+    let text = `${p.name} אסף/ה ${el.name}! (${Math.min(n, ELEMENTS_FOR_REWARD)}/${ELEMENTS_FOR_REWARD})`;
     let reward = null;
     if (n >= ELEMENTS_FOR_REWARD) {
       if (lifelineTotal(p) >= MAX_LIFELINES) text += ` – ${p.name} כבר מחזיק/ה ${MAX_LIFELINES} גלגלי הצלה, אין מקום לעוד`;
@@ -489,13 +513,52 @@ class Game {
     });
   }
 
-  makeTrap(p) {
-    const options = [
-      { icon: 'fa-paw', text: `מלכודת! הפילים היווניים דוחפים את ${p.name} 3 משבצות אחורה`, apply: () => this.moveTo(p, p.pos - 3) },
-      { icon: 'fa-angles-down', text: `מלכודת עמוקה! ${p.name} נופל/ת 5 משבצות אחורה`, apply: () => this.moveTo(p, p.pos - 5) },
-      { icon: 'fa-cookie', text: `נתקעת בסופגנייה! ${p.name} מדלג/ת על התור הבא`, apply: () => { p.skip = true; this.alert(p.id, 'skip', 'נתקעת בסופגנייה – התור הבא שלך ידולג'); return 0; } }
-    ];
-    return pick(options);
+  // מלכודות: 9 סוגים שונים (בחירה משוקללת), הנוסח לפי הנושא (src/themes.js).
+  // forced – לבדיקות בלבד.
+  makeTrap(p, forced) {
+    const T8 = themeOf(this.theme).traps;
+    const txt = (k) => T8[k].replace(/\{n\}/g, p.name);
+    const sad = (msg) => this.alert(p.id, 'skip', msg);
+    const behind = this.players.filter((x) => x !== p && x.pos < p.pos);
+    const last = behind.sort((x, y) => x.pos - y.pos)[0];
+    const all = [
+      { k: 'back3', w: 14, icon: 'fa-arrow-rotate-left', apply: () => { sad('3 משבצות אחורה'); return this.moveTo(p, p.pos - 3); } },
+      { k: 'back5', w: 10, icon: 'fa-person-falling', apply: () => { sad('5 משבצות אחורה'); return this.moveTo(p, p.pos - 5); } },
+      { k: 'back8', w: 4, icon: 'fa-angles-down', apply: () => { sad('8 משבצות אחורה!'); return this.moveTo(p, p.pos - 8); } },
+      { k: 'skip', w: 12, icon: 'fa-hand', apply: () => { p.skip = true; sad('התור הבא שלך ידולג'); return 0; } },
+      { k: 'slow', w: 12, icon: 'fa-hourglass-half', apply: () => { p.slow = true; sad('בתור הבא תתקדם/י רק חצי מהקוביות'); return 0; } },
+      { k: 'loseLifeline', w: 10, ok: lifelineTotal(p) > 0, icon: 'fa-hand-back-fist', apply: () => {
+        const opts = ['audience', 'fifty'].filter((t) => p.lifelines[t] > 0); const t = pick(opts); p.lifelines[t]--;
+        sad(`איבדת גלגל הצלה: ${t === 'audience' ? 'שאל את הקהל' : '50:50'}`); return 0; } },
+      { k: 'loseElements', w: 8, ok: p.elements > 0, icon: 'fa-wind', apply: () => { p.elements = 0; sad('איבדת את האלמנטים שאספת'); return 0; } },
+      { k: 'swapLast', w: 8, ok: !!last && last.pos < p.pos - 1, icon: 'fa-arrows-rotate', apply: () => {
+        const a = p.pos, b2 = last.pos; p.pos = b2; last.pos = a;
+        sad(`החלפת מקום עם ${last.name}`); this.alert(last.id, 'surprise', `מזל! החלפת מקום עם ${p.name} וקפצת קדימה`); return Math.abs(a - b2); } },
+      { k: 'challenge', w: 22, icon: 'fa-skull-crossbones', challenge: true }
+    ].filter((x) => x.ok !== false);
+    let fx;
+    if (forced) fx = all.find((x) => x.k === forced) || all[0];
+    else { const tot = all.reduce((t, x) => t + x.w, 0); let r = Math.random() * tot; fx = all.find((x) => (r -= x.w) < 0) || all[0]; }
+    return { ...fx, text: txt(fx.k) };
+  }
+
+  // מלכודת אתגר: מציגים את המלכודת, ואז שאלה נוספת – תשובה נכונה מצילה, טעות מחזירה 4 משבצות
+  trapChallenge(p, fx) {
+    this.effect = { type: 'trap', icon: fx.icon, text: fx.text };
+    this.phase = 'effect';
+    this.say(fx.text, 'bad');
+    this.alert(p.id, 'trap', 'מלכודת אתגר! ענו נכון כדי להינצל');
+    this.changed();
+    this.setTimer('effect', T.EFFECT, () => { this.effect = null; this.askQuestion({ challenge: true }); });
+  }
+
+  // בחירת נושא (רק בלובי, רק ממסך המשחק)
+  setTheme(id) {
+    if (this.phase !== 'lobby' || !THEMES[id] || this.theme === id) return;
+    this.theme = id;
+    this.board = buildBoard(Math.max(2, this.players.filter((p) => p.connected).length), id);
+    this.say(`נבחר נושא: ${THEMES[id].name}`, 'good');
+    this.changed();
   }
 
   endTurn() {
@@ -536,7 +599,7 @@ class Game {
     this.clearAll();
     if (this.gameId && this.phase !== 'finished' && this.phase !== 'lobby') this.db.abandonGame(this.gameId);
     this.players.forEach(resetPlayer);
-    this.board = buildBoard(Math.max(2, this.players.filter((p) => p.connected).length));
+    this.board = buildBoard(Math.max(2, this.players.filter((p) => p.connected).length), this.theme);
     this.phase = 'lobby'; this.q = null; this.dice = null; this.effect = null; this.choice = null;
     this.winnerId = null; this.gameId = null; this.turn = 0; this.extraTurn = false; this.dir = 1;
     this.say('חזרנו למסך הראשי – אפשר להתחיל משחק חדש');
@@ -548,7 +611,7 @@ class Game {
     this.clearAll();
     this.players = this.players.filter((p) => p.connected);
     this.players.forEach(resetPlayer);
-    this.board = buildBoard(Math.max(2, this.players.length));
+    this.board = buildBoard(Math.max(2, this.players.length), this.theme);
     this.phase = 'lobby'; this.q = null; this.dice = null; this.effect = null; this.choice = null;
     this.winnerId = null; this.gameId = null; this.turn = 0; this.extraTurn = false; this.dir = 1;
     this.say('משחק חדש! אפשר להצטרף ולסרוק את הקוד');
@@ -591,9 +654,11 @@ class Game {
       v: this.version, phase: this.phase, now: Date.now(),
       board: { id: b.id, len: b.len, types: b.types.map((t) => typeChars[t]).join(''), items: b.items },
       maxLifelines: MAX_LIFELINES, elementsNeeded: ELEMENTS_FOR_REWARD,
+      theme: (({ id, name, title, icon, tiles, accent, center, elements }) => ({ id, name, title, icon, tiles, accent, center, elements }))(themeOf(this.theme)),
+      themes: themeList(),
       players: this.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, pos: p.pos, connected: p.connected,
-        skip: p.skip, freePass: !!p.freePass, elements: p.elements, lifelines: p.lifelines, correct: p.correct, wrong: p.wrong
+        skip: p.skip, freePass: !!p.freePass, slow: !!p.slow, elements: p.elements, lifelines: p.lifelines, correct: p.correct, wrong: p.wrong
       })),
       turnPlayerId: cur && this.phase !== 'lobby' ? cur.id : null,
       hostId: this.hostId,
@@ -610,4 +675,4 @@ class Game {
   }
 }
 
-module.exports = { Game, buildBoard, boardLength, colorFor, ELEMENTS, MAX_PLAYERS, MAX_LIFELINES, cleanName };
+module.exports = { Game, buildBoard, boardLength, colorFor, ELEMENTS, THEMES, MAX_PLAYERS, MAX_LIFELINES, cleanName };
