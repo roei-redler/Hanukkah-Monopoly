@@ -59,6 +59,23 @@ async function waitFor(fn, label, ms = 15000) { const t0 = Date.now(); while (Da
   assert.strictEqual(game.phase, 'moving', 'timers are frozen while paused');
   tv.send({ t: 'resume' });
   await waitFor(() => game.phase !== 'moving', 'timers run again after resume', 15000);
+  // ---- רולטת מלכודות ----
+  await waitFor(() => game.phase === 'rolling' || game.phase === 'question', 'next turn', 20000);
+  game.clearAll(); const tp = game.current; tp.lifelines = { audience: 1, fifty: 1, swap: 1 };
+  const trapAt = game.board.types.findIndex((x, i) => x === 'trap' && i > 3); tp.pos = trapAt;
+  const posBefore = tp.pos; game.landed();
+  await waitFor(() => tv.s.phase === 'roulette' && tv.s.roulette, 'roulette shown on TV');
+  const r = tv.s.roulette;
+  assert(r.options.length >= 6 && r.options[r.pick], 'wheel has all trap options and a chosen one');
+  assert(r.options.every((o) => o.label && o.icon), 'every option has a label and icon');
+  tv.send({ t: 'pause' }); await waitFor(() => tv.s.onHold, 'paused during roulette'); await sleep(1200);
+  assert.strictEqual(game.phase, 'roulette', 'roulette frozen while paused');
+  tv.send({ t: 'resume' });
+  await waitFor(() => tv.s.roulette && tv.s.roulette.startedAt > r.startedAt, 'spin start shifted by the pause');
+  await waitFor(() => game.phase !== 'roulette', 'roulette resolves', 12000);
+  assert(game.phase === 'effect' || game.phase === 'question', 'after the roulette the chosen trap runs: ' + game.phase);
+  if (game.phase === 'effect') assert.strictEqual(game.effect.icon, r.options[r.pick].icon, 'the trap shown matches where the wheel stopped');
+  console.log('PASS: trap roulette – wheel of all trap options, server-chosen result, pause-aware, then the trap runs');
   tv.send({ t: 'lobby' }); await waitFor(() => tv.s.phase === 'lobby', 'lobby');
   assert.strictEqual(tv.s.onHold, false, 'returning to the lobby clears the pause');
   console.log('PASS: pause freezes timers and blocks actions; resume shifts deadlines; only the TV can pause');

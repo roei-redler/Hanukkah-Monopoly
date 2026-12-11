@@ -163,6 +163,7 @@
     const s = S, q = s.question;
     if (s.phase === 'rolling' && s.dice) return `<div class="dice">${I('dice')} ${L(s.dice[0] + ' + ' + s.dice[1] + ' = ' + (s.dice[0] + s.dice[1]))}</div>`;
     if (s.phase === 'choose') return chooseUi(me, mine, cur);
+    if (s.phase === 'roulette') return `<div class="card center" style="font-size:20px"><div style="font-size:56px;color:#ff7b7b"><i class="fa-solid fa-circle-notch fa-spin"></i></div>${mine ? 'נפלת למלכודת!' : esc((cur && cur.name) || '') + ' נפל/ה למלכודת!'}<br><span class="muted">הרולטה מסתובבת במסך הגדול…</span></div>`;
     if (s.phase === 'effect' && s.effect) return `<div class="card center" style="font-size:20px"><div style="font-size:56px">${I(s.effect.icon.replace(/^fa-/, ''))}</div>${esc(s.effect.text)}</div>`;
     if (!q || !['question', 'reveal'].includes(s.phase)) return '';
     const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;

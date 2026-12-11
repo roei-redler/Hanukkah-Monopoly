@@ -379,7 +379,7 @@ function renderHud(prev) {
   $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
   $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}${kickArm === p.id ? ' arm' : ''}" data-kick="${p.id}" title="לחיצה כפולה – הסרה מהמשחק"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
   $('menuBtn').classList.toggle('hidden', inLobby);
-  const canPause = ['rolling', 'question', 'reveal', 'moving', 'effect', 'choose'].includes(s.phase);
+  const canPause = ['rolling', 'question', 'reveal', 'moving', 'effect', 'choose', 'roulette'].includes(s.phase);
   $('pauseBtn').classList.toggle('hidden', !canPause || !canControl);
   $('pauseBtn').querySelector('span').textContent = s.onHold ? 'המשך' : 'השהה';
   $('pauseBtn').querySelector('i').className = 'fa-solid ' + (s.onHold ? 'fa-play fa-flip-horizontal' : 'fa-pause');
@@ -394,6 +394,7 @@ function renderHud(prev) {
   if (s.dice && ['question', 'reveal', 'moving', 'effect'].includes(s.phase)) { dc.innerHTML = `${I('dice')} ${s.dice[0]} + ${s.dice[1]} = ${s.dice[0] + s.dice[1]}`; dc.classList.remove('hidden'); } else dc.classList.add('hidden');
   // שאלה
   renderQuestion();
+  renderRoulette(s);
   // אפקט
   const ef = $('effect');
   if (s.phase === 'choose') {
@@ -465,6 +466,58 @@ let lastQId = null;
 
 // טיימר
 const nowS = () => (S && S.onHold && S.holdAt ? S.holdAt : Date.now() + clockOffset);   // בזמן השהיה השעון קפוא
+
+// ---------- רולטת מלכודות ----------
+// השרת קובע מראש איזו מלכודת יצאה; כאן רק מסובבים את הגלגל כך שייעצר עליה.
+// פרופיל הסיבוב: f(t)=t^3 – מתחיל לאט, מאיץ עד מהירות גבוהה מאוד ונעצר בבת אחת בסוף.
+const RL_COLORS = ['#d63c3c', '#2b2f6b', '#e67e22', '#1d5c8f', '#8e2a8f', '#2a7f62', '#b8325f', '#3d4fa3', '#9c6b14', '#5b2a86'];
+let rl = null;   // { key, n, seg, total, spinMs, startedAt, lastSlice, stopped }
+let audioCtx = null;
+const ensureAudio = () => { try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch {} };
+addEventListener('pointerdown', ensureAudio); addEventListener('keydown', ensureAudio);
+function blip(freq, dur, vol = 0.08, type = 'square') {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+  o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + dur);
+}
+function setupRoulette(r, name) {
+  const n = r.options.length, seg = 360 / n;
+  const wheel = $('rlWheel');
+  wheel.style.background = 'conic-gradient(' + r.options.map((_, i) => RL_COLORS[i % RL_COLORS.length] + ' ' + (i * seg) + 'deg ' + ((i + 1) * seg) + 'deg').join(',') + ')';
+  $('rlLabels').innerHTML = r.options.map((o, i) =>
+    '<div class="rl-lab" data-i="' + i + '" style="transform: rotate(' + ((i + 0.5) * seg) + 'deg)"><div class="rl-in">' + I(o.icon.replace(/^fa-/, '')) + '<span>' + esc(o.label) + '</span></div></div>').join('');
+  $('rlName').textContent = name + ' נפל/ה למלכודת!';
+  $('rlResult').innerHTML = ''; $('rlResult').className = '';
+  // הסיבוב הסופי: 12 סיבובים מלאים + עצירה כשמרכז הפלח הנבחר (עם סטייה קטנה) מתחת למחוג
+  const land = ((-(r.pick + 0.5 + (r.jitter || 0)) * seg) % 360 + 360) % 360;
+  rl = { rid: r.rid, n, seg, total: 12 * 360 + land, spinMs: r.spinMs, startedAt: r.startedAt, lastSlice: -1, stopped: false, pick: r.pick, opt: r.options[r.pick] };
+  $('roulette').classList.remove('hidden', 'rl-done');
+}
+function frameRoulette() {
+  if (!rl) return;
+  const t = Math.min(1, Math.max(0, (nowS() - rl.startedAt) / rl.spinMs));
+  const ang = rl.total * t * t * t;
+  $('rlWheel').style.transform = 'rotate(' + ang + 'deg)';
+  // תקתוק בכל מעבר פלח מתחת למחוג (רק כשאפשר להשמיע צליל בדפדפן)
+  const under = Math.floor(((360 - (ang % 360)) % 360) / rl.seg);
+  if (under !== rl.lastSlice && !rl.stopped) { if (rl.lastSlice !== -1 && t < 0.985) blip(900 + Math.random() * 120, 0.03, 0.05); rl.lastSlice = under; }
+  if (t >= 1 && !rl.stopped) {
+    rl.stopped = true;
+    blip(140, 0.35, 0.18, 'sawtooth');
+    $('roulette').classList.add('rl-done');
+    const lab = $('rlLabels').querySelector('[data-i="' + rl.pick + '"]'); if (lab) lab.classList.add('win');
+    $('rlResult').innerHTML = I(rl.opt.icon.replace(/^fa-/, '')) + ' ' + esc(rl.opt.label);
+    $('rlResult').className = 'show';
+  }
+}
+function renderRoulette(s) {
+  if (s.phase === 'roulette' && s.roulette) {
+    if (!rl || rl.rid !== s.roulette.rid) { const cp = s.players.find((p) => p.id === s.turnPlayerId); setupRoulette(s.roulette, cp ? cp.name : ''); }
+    else rl.startedAt = s.roulette.startedAt;   // אחרי השהיה השרת מזיז את נקודת ההתחלה – הגלגל ממשיך מאותה זווית
+  } else if (rl) { rl = null; $('roulette').classList.add('hidden'); }
+}
+
 function tickTimer() {
   const q = S && S.question, bar = $('qTimerBar'), num = $('qTimerNum');
   if (!q || S.phase !== 'question') { bar.style.transform = 'scaleX(1)'; num.textContent = ''; return; }
@@ -566,6 +619,7 @@ function frame(now) {
   if (rollAnim && now - rollAnim.t0 > 3300) dice.visible = false;
   spark.rotation.y += dt * .02;
   tickTimer();
+  frameRoulette();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -610,7 +664,7 @@ function guideHtml(s) {
     card('life-ring', 'גלגלי הצלה', [`${I('users')} <b>שאל את הקהל</b> – כולם מצביעים, ורואים מה בחרו.`, `${I('scissors')} <b>50:50</b> – שתי תשובות לא נכונות נעלמות.`, `${I('shuffle')} <b>החלף שאלה</b> – מקבלים שאלה אחרת.`, 'בהתחלה יש אחד מכל סוג.'], 'g-good'),
     card('star', 'אלמנטים לאיסוף', [`<span class="g-els">${elIcons}</span>`, `על חלק מהמשבצות יש ${esc(elNames || 'אלמנטים')}.`, 'אוספים <b>3</b> – מקבלים גלגל הצלה נוסף (עד 4).'], 'g-good'),
     card('gift', 'משבצת הפתעה', ['בוחרים בטלפון אחת מ-4:', 'מכשול לשחקן אחר · קפיצה 5 קדימה · פטור משאלה בתור הבא · היפוך סדר התורות.'], 'g-good'),
-    card('triangle-exclamation', 'משבצת מלכודת', ['משהו לא נעים קורה: חוזרים אחורה, מדלגים על תור, מתקדמים רק חצי, מאבדים גלגל הצלה או אלמנטים, או מתחלפים עם האחרון.', `${I('skull-crossbones')} <b>מלכודת אתגר</b> – עונים נכון וניצלים!`], 'g-bad'),
+    card('triangle-exclamation', 'משבצת מלכודת', [`${I('circle-notch')} <b>רולטה</b> מסתובבת על המסך ובוחרת מלכודת.`, 'חוזרים אחורה, מדלגים על תור, מתקדמים רק חצי, מאבדים גלגל הצלה או אלמנטים, או מתחלפים עם האחרון.', `${I('skull-crossbones')} <b>מלכודת אתגר</b> – עונים נכון וניצלים!`], 'g-bad'),
     card('trophy', 'בסוף', ['מוצגת טבלה עם כל השחקנים והמקומות.', 'בהצלחה ושיהיה כיף!'])
   ].join('');
 }

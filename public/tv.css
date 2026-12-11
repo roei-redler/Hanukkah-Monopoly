@@ -208,3 +208,20 @@ body.viewer #themePick .th:not(.on) { display: none; }
 #holdOverlay .hold-card { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2vh; }
 #holdOverlay .hold-ic { font-size: 16vh; color: var(--accent, #ffd23f); animation: bounce 1.6s ease-in-out infinite; }
 #holdOverlay h1 { font-size: 8vh; } #holdOverlay p { font-size: 3vh; opacity: .85; }
+
+/* ---------- רולטת מלכודות ---------- */
+#roulette { position: fixed; inset: 0; z-index: 14; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh; background: radial-gradient(circle, #1a0610e6 0%, #050c26f2 70%); }
+#roulette .rl-title { font-size: 5.4vh; font-weight: 900; color: #ff8a8a; text-shadow: 0 0 2vh #ff3b3b88; }
+#roulette .rl-stage { position: relative; width: 62vh; height: 62vh; }
+#rlWheel { position: absolute; inset: 0; border-radius: 50%; border: 1.2vh solid #ffd23f; box-shadow: 0 0 5vh #ff3b3b66, inset 0 0 4vh #0008; will-change: transform; }
+#rlLabels { position: absolute; inset: 0; }
+.rl-lab { position: absolute; inset: 0; display: flex; justify-content: center; pointer-events: none; }
+.rl-lab .rl-in { margin-top: 3.2vh; width: 13vh; display: flex; flex-direction: column; align-items: center; gap: .6vh; color: #fff; font-weight: 800; font-size: 1.9vh; line-height: 1.15; text-align: center; text-shadow: 0 .2vh .5vh #000c; }
+.rl-lab .rl-in i { font-size: 4.2vh; }
+.rl-lab.win .rl-in { color: #ffe66b; transform: scale(1.18); }
+.rl-pointer { position: absolute; top: -5.6vh; left: 50%; transform: translateX(-50%); font-size: 10vh; color: #ffd23f; z-index: 2; filter: drop-shadow(0 .6vh .6vh #000a); }
+.rl-hub { position: absolute; left: 50%; top: 50%; width: 13vh; height: 13vh; transform: translate(-50%, -50%); border-radius: 50%; background: #120a1e; border: .8vh solid #ffd23f; display: flex; align-items: center; justify-content: center; font-size: 6vh; color: #ff7b7b; z-index: 2; }
+#rlResult { min-height: 7vh; font-size: 5.6vh; font-weight: 900; color: #ffe66b; opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.3,1.8,.5,1); }
+#rlResult.show { opacity: 1; transform: scale(1); }
+#roulette.rl-done .rl-stage { animation: rlShake .35s ease-out; }
+@keyframes rlShake { 0% { transform: translateX(0) } 20% { transform: translateX(-1.4vh) } 40% { transform: translateX(1.2vh) } 60% { transform: translateX(-.8vh) } 80% { transform: translateX(.4vh) } 100% { transform: translateX(0) } }

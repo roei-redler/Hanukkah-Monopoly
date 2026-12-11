@@ -48,7 +48,9 @@ const T = {
   REVEAL: 3800,
   STEP: 420,
   AFTER_MOVE: 700,
-  EFFECT: 3600
+  EFFECT: 3600,
+  ROULETTE_SPIN: 4600,   // הרולטה: מתחילה לאט, מאיצה ונעצרת בבת אחת
+  ROULETTE: 6200         // סיבוב + הצגת המלכודת שנבחרה
 };
 
 const rnd = (n) => crypto.randomInt(n);
@@ -99,6 +101,7 @@ function buildBoard(players, themeId = DEFAULT_THEME) {
 }
 const typeChars = { start: 's', normal: 'n', trap: 't', surprise: 'u', finish: 'f' };
 
+const TRAP_LABEL = { back3: '3 אחורה', back5: '5 אחורה', back8: '8 אחורה', skip: 'דילוג על תור', slow: 'חצי צעדים', loseLifeline: 'איבוד גלגל הצלה', loseElements: 'איבוד אלמנטים', swapLast: 'החלפה עם האחרון', challenge: 'מלכודת אתגר' };
 const LIFELINES = ['audience', 'fifty', 'swap'];
 const LL_NAME = { audience: 'שאל את הקהל', fifty: '50:50', swap: 'החלף שאלה' };
 const freshLifelines = () => ({ audience: 1, fifty: 1, swap: 1 });
@@ -169,7 +172,7 @@ class Game {
 
   // השהיה/המשך (רק ממסך המשחק): כל הטיימרים קופאים, וכל המועדים (שעון שאלה, הצבעה, בחירת הפתעה) נדחים בזמן ההשהיה
   pause() {
-    if (this.hold || !['rolling', 'question', 'reveal', 'moving', 'effect', 'choose'].includes(this.phase)) return;
+    if (this.hold || !['rolling', 'question', 'reveal', 'moving', 'effect', 'choose', 'roulette'].includes(this.phase)) return;
     const now = Date.now();
     this.hold = true; this.holdAt = now;
     Object.values(this.timers).forEach((t) => { clearTimeout(t.h); t.h = null; t.left = Math.max(0, t.due - now); });
@@ -183,6 +186,7 @@ class Game {
     for (const [name, t] of Object.entries(this.timers)) { t.due = now + t.left; t.h = setTimeout(() => { delete this.timers[name]; t.fn(); }, t.left); }
     if (this.q) { if (this.q.deadline) this.q.deadline += dt; if (this.q.audience && this.q.audience.endsAt) this.q.audience.endsAt += dt; }
     if (this.choice && this.choice.deadline) this.choice.deadline += dt;
+    if (this.roulette) this.roulette.startedAt += dt;
     this.say('המשחק ממשיך!', 'good');
     this.changed();
   }
@@ -262,7 +266,7 @@ class Game {
 
   beginTurn(keepIndex = false) {
     this.clearAll();
-    this.q = null; this.effect = null; this.dice = null; this.choice = null;
+    this.q = null; this.effect = null; this.dice = null; this.choice = null; this.roulette = null;
     if (!keepIndex && !this.extraTurn) this.advanceTurnIndex();
     this.extraTurn = false;
     let tries = 0;
@@ -463,9 +467,7 @@ class Game {
     const type = this.board.types[p.pos];
     if (type === 'surprise') return this.offerSurprise();
     if (type === 'trap') {
-      const fx = this.makeTrap(p);
-      if (fx.challenge) return this.trapChallenge(p, fx);
-      return this.runEffect('trap', fx);
+      return this.spinRoulette(p, this.makeTrap(p));
     }
     const item = this.board.items[p.pos];
     if (item && !p.collected.includes(p.pos)) return this.collect(p, item);
@@ -582,7 +584,23 @@ class Game {
     let fx;
     if (forced) fx = all.find((x) => x.k === forced) || all[0];
     else { const tot = all.reduce((t, x) => t + x.w, 0); let r = Math.random() * tot; fx = all.find((x) => (r -= x.w) < 0) || all[0]; }
-    return { ...fx, text: txt(fx.k) };
+    return { ...fx, text: txt(fx.k), options: all.map((x) => ({ k: x.k, icon: x.icon, label: TRAP_LABEL[x.k] })) };
+  }
+
+  // רולטת מלכודות: השרת בוחר מראש (רנדומלי משוקלל) והמסך הגדול מסובב את הגלגל כך שייעצר עליה
+  spinRoulette(p, fx) {
+    const idx = Math.max(0, fx.options.findIndex((o) => o.k === fx.k));
+    this.roulette = { rid: Math.random().toString(36).slice(2, 10), options: fx.options, pick: idx, startedAt: Date.now(), spinMs: T.ROULETTE_SPIN, jitter: Math.random() * 0.5 - 0.25 };
+    this.effect = null;
+    this.phase = 'roulette';
+    this.say(`${p.name} נפל/ה למלכודת! הרולטה מסתובבת…`, 'bad');
+    this.alert(p.id, 'trap', 'נפלת למלכודת! הרולטה בוחרת…');
+    this.changed();
+    this.setTimer('roulette', T.ROULETTE, () => {
+      this.roulette = null;
+      if (fx.challenge) return this.trapChallenge(p, fx);
+      this.runEffect('trap', fx);
+    });
   }
 
   // מלכודת אתגר: מציגים את המלכודת, ואז שאלה נוספת – תשובה נכונה מצילה, טעות מחזירה 4 משבצות
@@ -711,6 +729,7 @@ class Game {
       dice: this.phase === 'lobby' ? null : this.dice, rollId: this.rollId,
       question, effect: this.effect, banner: this.banner, dir: this.dir,
       choice: this.phase === 'choose' && this.choice ? this.choice : null,
+      roulette: this.phase === 'roulette' && this.roulette ? this.roulette : null,
       startedAt: this.startedAt, winnerId: this.winnerId,
       standings: this.phase === 'finished' ? this.standings() : null
     };
