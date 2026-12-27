@@ -55,11 +55,13 @@ function client(port, role, deviceId) {
   a.send({ t: 'start' }); await sleep(200); assert.strictEqual(tv.s.phase, 'lobby', 'a phone player (even the first one) cannot start the game');
   tv.send({ t: 'start' });
   await waitFor(() => tv.s.phase === 'rolling', 'rolling');
+  const realTypes = game.board.types;   // בתורות הראשונים הלוח נקי, כדי שנחיתה מקרית על הפתעה/מלכודת לא תפיל את הבדיקה
+  game.board.types = realTypes.map((t, i) => (i === 0 || i === realTypes.length - 1 ? t : 'normal')); game.board.items = {};
   assert(tv.s.dice && tv.s.dice.length === 2);
   const first = tv.s.turnPlayerId;
   assert.strictEqual(tv.s.board.len, require('../src/game').boardLength(3), 'board length scales with players');
   assert.strictEqual(tv.s.board.types.length, tv.s.board.len);
-  game.board.types[3] = 'surprise'; delete game.board.items[3]; game.board.types[5] = 'normal'; game.board.items[5] = 'donut'; game.board.types[39] = 'normal';
+  game.board.types[5] = 'normal'; game.board.items[5] = 'donut'; game.board.types[39] = 'normal';
   console.log('PASS: lobby, rename, start; first turn player', first);
 
   // --- תור 1: גלגלי הצלה ותשובה נכונה ---
@@ -122,6 +124,7 @@ function client(port, role, deviceId) {
 
   // --- הפתעה: בחירה בטלפון ---
   game.clearAll();
+  game.board.types[3] = 'surprise'; delete game.board.items[3];   // רק עכשיו, כדי שאף אחד לא ינחת עליה בתורות הראשונים
   const sp = game.current; const sc = [a, b, c].find((x) => x.you === sp.id); const victim = [a, b, c].find((x) => x !== sc);
   sp.pos = 3; game.phase = 'moving'; game.landed();
   await waitFor(() => tv.s.phase === 'choose', 'choose phase');

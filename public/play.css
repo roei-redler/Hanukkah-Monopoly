@@ -60,3 +60,13 @@ i.fa-solid { font-style: normal; }
 .opts.scroll { max-height: 52vh; overflow-y: auto; padding-inline-end: 4px; }
 
 .ll { grid-template-columns: repeat(3, 1fr) !important; } .ll .btn { font-size: 14px !important; padding: 10px 4px !important; }
+
+#soundBtn { font-size: 20px; width: 44px; height: 40px; color: #fff; background: #ffffff1c; border: 0; border-radius: 12px; flex: none; }
+#soundBtn.wait { background: #ffd23f; color: #3a2500; animation: glow 1.2s ease-in-out infinite; }
+
+/* מניעת נגיעות ומחוות מקריות: משיכה לרענון, הגדלה בהקשה כפולה, סימון טקסט בלחיצה ארוכה */
+html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#nameInput { -webkit-user-select: text; user-select: text; }
+#nameBtn:disabled { opacity: 1; } #nameBtn:disabled .fa-pen { display: none; }
+#leaveDlg { position: fixed; inset: 0; background: #000c; display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+#leaveDlg .box { background: #14307f; border: 2px solid #6f9bff; border-radius: 20px; padding: 22px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; text-align: center; font-size: 17px; }

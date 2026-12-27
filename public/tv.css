@@ -16,7 +16,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0a1440; c
 
 #players { position: fixed; top: 11vh; right: 1.2vw; width: 21vw; max-width: 340px; display: flex; flex-direction: column; gap: 1vh; z-index: 5; }
 .pl { display: flex; align-items: center; gap: .8vw; padding: 1vh 1vw; border-radius: 2vh; background: #0b1d4acc;
-  border: 3px solid transparent; transition: all .3s; }
+  border: 3px solid transparent; }
 .pl.active { border-color: #ffd23f; background: #1d3a8acc; transform: scale(1.05); box-shadow: 0 0 24px #ffd23f88; }
 .pl.off { opacity: .45; }
 .pl .dot { width: 3.4vh; height: 3.4vh; border-radius: 50%; flex: none; border: 3px solid #fff8; }
@@ -61,7 +61,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0a1440; c
 #qText { font-size: 4.6vh; font-weight: 800; line-height: 1.25; margin-bottom: 2vh; text-wrap: balance; }
 #qOptions { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6vh 1.4vw; }
 .opt { position: relative; display: flex; align-items: center; gap: 1.2vw; padding: 1.8vh 1.4vw; border-radius: 2.4vh; font-size: 3.6vh; font-weight: 700;
-  background: #ffffff16; border: 3px solid #ffffff33; overflow: hidden; transition: all .3s; min-height: 9vh; }
+  background: #ffffff16; border: 3px solid #ffffff33; overflow: hidden; transition: background-color .3s, border-color .3s, transform .3s, opacity .3s; min-height: 9vh; }
 .opt .letter { width: 5.4vh; height: 5.4vh; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
   font-weight: 900; font-size: 3.4vh; color: #fff; z-index: 1; }
 .opt .txt { flex: 1; z-index: 1; }
@@ -225,3 +225,47 @@ body.viewer #themePick .th:not(.on) { display: none; }
 #rlResult.show { opacity: 1; transform: scale(1); }
 #roulette.rl-done .rl-stage { animation: rlShake .35s ease-out; }
 @keyframes rlShake { 0% { transform: translateX(0) } 20% { transform: translateX(-1.4vh) } 40% { transform: translateX(1.2vh) } 60% { transform: translateX(-.8vh) } 80% { transform: translateX(.4vh) } 100% { transform: translateX(0) } }
+
+/* ---------- פריסה במהלך משחק: שום חלק לא מסתיר חלק אחר ---------- */
+/* כפתורי הפינה הופכים לאייקונים, כדי שהבאנר יוצג במלואו */
+body.ingame #cornerBtns .lbl { display: none; }
+body.ingame #cornerBtns button { padding: 1vh 1vw; }
+body.ingame #top { padding-left: 21vw; }
+#banner { font-size: 3vh; line-height: 1.25; padding: .9vh 1.6vw; }
+/* כרטיס שחקן בשתי שורות: שם למעלה, גלגלי הצלה והתקדמות מתחת */
+#players:not(.many) { width: 18vw; max-width: none; gap: .9vh; }
+#players:not(.many) .pl { display: grid; grid-template-columns: auto 1fr auto; gap: .3vh .6vw; padding: .8vh .8vw; border-radius: 1.6vh; }
+#players:not(.many) .pl.active { transform: none; }
+#players:not(.many) .pl .dot { width: 2.8vh; height: 2.8vh; }
+#players:not(.many) .pl .nm { font-size: 2.3vh; }
+#players:not(.many) .pl .pos { font-size: 2.2vh; font-weight: 700; opacity: .9; }
+#players:not(.many) .pl .sub2 { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: .5vw; font-size: 2vh; white-space: nowrap; }
+#players:not(.many) .pl .ll { font-size: 2vh; letter-spacing: 0; }
+#players:not(.many) .pl .ll > span { margin-inline-end: .35vw; }
+#players:not(.many) .pl .meta { font-size: 2vh; }
+#players.many { width: calc(var(--cols, 2) * var(--colw, 11.5vw)); }
+/* חלון השאלה יושב בין קוד ה-QR לרשימת השחקנים */
+#question { left: calc(23vh + 2.4vw); right: 20.4vw; width: auto; transform: none; animation-name: riseQ; }
+body.manypl #question { right: 27vw; }
+@keyframes riseQ { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+#qText { font-size: 4.2vh; }
+.opt { font-size: 3.2vh; padding: 1.4vh 1vw; }
+.opt .txt { min-width: 0; overflow-wrap: anywhere; }
+.opt .cnt { font-size: 2.6vh; }
+/* הבהוב התשובה הנכונה דרך שקיפות (מואץ בכרטיס הגרפי) ולא דרך צל שמצויר מחדש בכל פריים */
+.opt.right.pulse { animation: none; }
+.opt.right.pulse::after { content: ''; position: absolute; inset: 0; background: #8dffb4; opacity: 0; animation: pulseQ .6s ease-in-out 4; }
+@keyframes pulseQ { 50% { opacity: .35; } }
+/* סימון ברור לכפתור שנבחר בשלט הטלוויזיה */
+button:focus-visible { outline: .6vh solid #fff; outline-offset: .4vh; }
+/* דפדפן בלי WebGL2 */
+body.no3d #gl { display: none; }
+
+/* ---------- מצב חסכוני (טלוויזיה חלשה): בלי צללים מטושטשים, שיקוף ואנימציות קישוט ---------- */
+body.lite .pl, body.lite .lobby-card, body.lite #question, body.lite #players .pl.active, body.lite #themePick .th.on,
+body.lite #rlWheel, body.lite #guideBtn { box-shadow: none !important; }
+body.lite #banner, body.lite #logo, body.lite #stepChip, body.lite #winName, body.lite #roulette .rl-title, body.lite .rl-lab .rl-in { text-shadow: none; }
+body.lite .rl-pointer { filter: none; }
+body.lite .opt.hide { filter: none; }
+body.lite .trophy, body.lite #holdOverlay .hold-ic { animation: none; }
+body.lite .confetti { will-change: transform; }

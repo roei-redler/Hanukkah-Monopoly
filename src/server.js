@@ -213,6 +213,7 @@ async function main(dbOverride) {
 
   // ניקוי חיבורים שמתו
   const hb = setInterval(() => {
+    for (const [ip, arr] of joinsByIp) if (!arr.some((t) => Date.now() - t < 60000)) joinsByIp.delete(ip);   // לא צוברים כתובות ישנות
     clients.forEach((c) => {
       if (!c.alive) return c.ws.terminate();
       c.alive = false; try { c.ws.ping(); } catch {}

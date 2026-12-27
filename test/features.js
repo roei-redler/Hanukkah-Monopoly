@@ -20,6 +20,7 @@ async function waitFor(fn, label, ms = 15000) { const t0 = Date.now(); while (Da
   assert.deepStrictEqual(tv.s.players[0].lifelines, { audience: 1, fifty: 1, swap: 1 }, 'everyone starts with one of each of the 3 lifelines');
   tv.send({ t: 'start' });
   await waitFor(() => tv.s.phase === 'question', 'question');
+  game.board.types = game.board.types.map((t) => (t === 'trap' || t === 'surprise' ? 'normal' : t)); game.board.items = {};   // בלי נחיתות מקריות
   const cur = ps.find((p) => p.you === tv.s.turnPlayerId), other = ps.find((p) => p !== cur);
 
   // ---- החלף שאלה ----
@@ -62,7 +63,7 @@ async function waitFor(fn, label, ms = 15000) { const t0 = Date.now(); while (Da
   // ---- רולטת מלכודות ----
   await waitFor(() => game.phase === 'rolling' || game.phase === 'question', 'next turn', 20000);
   game.clearAll(); const tp = game.current; tp.lifelines = { audience: 1, fifty: 1, swap: 1 };
-  const trapAt = game.board.types.findIndex((x, i) => x === 'trap' && i > 3); tp.pos = trapAt;
+  const trapAt = 20; game.board.types[trapAt] = 'trap'; tp.pos = trapAt;
   const posBefore = tp.pos; game.landed();
   await waitFor(() => tv.s.phase === 'roulette' && tv.s.roulette, 'roulette shown on TV');
   const r = tv.s.roulette;

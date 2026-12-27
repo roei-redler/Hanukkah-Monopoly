@@ -2,11 +2,13 @@ if (!CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prot
 import * as THREE from '/vendor/three.module.min.js';
 
 // ======================= חיבור =======================
-let ws, S = null, clockOffset = 0, joinInfo = null, firstState = true;
+let ws, S = null, clockOffset = 0, joinInfo = null;
 const $ = (id) => document.getElementById(id);
 const I = (n, c = '') => `<i class="fa-solid fa-${n} ${c}"></i>`;   // אייקון Font Awesome
 const L = (x) => `<bdi dir="ltr">${x}</bdi>`;                           // מספרים בתוך טקסט RTL
-let fontsOk = false;
+// כותבים ל-DOM רק כשהתוכן באמת השתנה: פחות עבודה לטלוויזיה, ואנימציות לא מתחילות מחדש בכל עדכון
+const setHtml = (el, html) => { if (el.__h !== html) { el.__h = html; el.innerHTML = html; } };
+const setText = (el, text) => { if (el.__t !== text) { el.__t = text; el.textContent = text; } };
 const sendWs = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 // מפתח מסך (אם השרת דורש): נלקח פעם אחת מהכתובת ?key=... ונשמר בדפדפן, ואז מוסר מהכתובת
 const TV_KEY_LOCAL = (() => {
@@ -26,26 +28,85 @@ function connect() {
   };
 }
 
+// ======================= איכות תצוגה (התאמה אוטומטית לטלוויזיות חלשות) =======================
+// רמה 0 = מלאה, 3 = הכי חסכונית. מודדים קצב פריימים בזמן אמת ויורדים רמה רק כשהמסך לא עומד בקצב.
+// אפשר לכפות רמה מהכתובת: ?q=0 עד ?q=3, או ?q=auto לאיפוס הזיכרון.
+const QUALITY = [
+  { px: 3.7e6, ambientFps: 60 },    // px = תקציב פיקסלים לרינדור התלת-ממד (הטקסט הוא HTML ונשאר חד תמיד)
+  { px: 1.5e6, ambientFps: 30 },
+  { px: 0.8e6, ambientFps: 24 },
+  { px: 0.42e6, ambientFps: 15 }    // ambientFps = קצב כשאין תנועה על הלוח (שאלה, לובי)
+];
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* מצב פרטי */ } return null; };
+const forcedQ = new URL(location.href).searchParams.get('q');
+const isTvBrowser = /\bTV\b|SmartTV|SMART-TV|Web0S|WebOS|Tizen|BRAVIA|VIDAA|HbbTV|AFT[A-Z]|CrKey/i.test(navigator.userAgent);
+let level = (() => {
+  if (/^[0-3]$/.test(forcedQ || '')) return +forcedQ;
+  const guess = isTvBrowser || (navigator.hardwareConcurrency || 4) <= 2 || (navigator.deviceMemory || 4) <= 2 ? 1 : 0;
+  // רמה שנמדדה בפעם הקודמת – מתחילים מדרגה אחת מעליה, כדי שהאטה חד-פעמית לא תיתקע לתמיד
+  const saved = forcedQ === 'auto' ? 0 : Math.min(3, Math.max(0, parseInt(store('hm_q') || '0', 10) || 0));
+  return Math.max(guess, saved - 1);
+})();
+
 // ======================= סצנה =======================
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: level === 0, powerPreference: 'high-performance' });
+} catch (e) {   // דפדפן בלי WebGL2: המשחק עצמו (שאלות, תורות, מיקומים) ממשיך לעבוד גם בלי הלוח התלת-ממדי
+  console.warn('[tv] אין תמיכה ב-WebGL2, ממשיכים בלי לוח תלת-ממדי', e && e.message);
+  document.body.classList.add('no3d');
+}
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a1440);
 scene.fog = new THREE.Fog(0x0a1440, 45, 90);
-const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 200);
 scene.add(camera);
-scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x1a2a66, 1.25));
-const sun = new THREE.DirectionalLight(0xfff1cf, 1.6);
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x1a2a66, 1.6));
+const sun = new THREE.DirectionalLight(0xfff1cf, 1.9);
 sun.position.set(14, 30, 10);
 scene.add(sun);
 
+// כל החומרים הם Lambert/Basic (בלי חישובי PBR לכל פיקסל) ומשותפים בין כל העצמים
+// (חומרים קבועים לא משוחררים בין משחקים, אחרת הדפדפן מקמפל מחדש את תוכניות הציור והמסך נתקע לשנייה)
+const boxMat = new THREE.MeshLambertMaterial(), topMat = new THREE.MeshLambertMaterial({ map: new THREE.Texture() }), pillarMat = new THREE.MeshLambertMaterial({ color: 0x1c388a });
+const coinMats = new Map(), flameMat = new THREE.MeshBasicMaterial({ color: 0xffa51f }), lampMat = new THREE.MeshBasicMaterial();
+const litMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _c = new THREE.Color();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+// מאחד הרבה צורות קטנות לגאומטריה אחת עם צבע לכל קודקוד, כדי שכל דגם יצויר בפקודה אחת.
+// part: { g: geometry, c: color, p: [x,y,z], r: [x,y,z], s: [x,y,z] | number }
+function bake(parts) {
+  const pos = [], nor = [], col = [], idx = []; let base = 0;
+  for (const { g, c, p = [0, 0, 0], r = [0, 0, 0], s = 1 } of parts) {
+    const k = g.clone();
+    _m.compose(_p.set(...p), _q.setFromEuler(_e.set(...r)), Array.isArray(s) ? _s.set(...s) : _s.setScalar(s));
+    k.applyMatrix4(_m); _c.set(c);
+    const n = k.attributes.position.count;
+    pos.push(...k.attributes.position.array); nor.push(...k.attributes.normal.array);
+    for (let i = 0; i < n; i++) col.push(_c.r, _c.g, _c.b);
+    for (const i of k.index.array) idx.push(i + base);
+    base += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.setIndex(idx); return out;
+}
+const Cyl = (a, b, h, n, open = false) => new THREE.CylinderGeometry(a, b, h, n, 1, open);
+const Ball = (r, w = 10, h = 8) => new THREE.SphereGeometry(r, w, h);
+const Box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+const Torus = (r, t, a = 8, b = 18, arc = Math.PI * 2) => new THREE.TorusGeometry(r, t, a, b, arc);
+
 // רצפה
-const floor = new THREE.Mesh(new THREE.CircleGeometry(48, 64), new THREE.MeshStandardMaterial({ color: 0x14307f, roughness: .9 }));
+const floor = new THREE.Mesh(new THREE.CircleGeometry(48, 48), new THREE.MeshLambertMaterial({ color: 0x14307f }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -0.8;
 scene.add(floor);
-const ring = new THREE.Mesh(new THREE.RingGeometry(17, 17.4, 96), new THREE.MeshBasicMaterial({ color: 0x6f9bff, side: THREE.DoubleSide, transparent: true, opacity: .5 }));
-ring.rotation.x = -Math.PI / 2; ring.position.y = -0.75; scene.add(ring);
+const ring = new THREE.Mesh(new THREE.RingGeometry(17, 17.4, 72), new THREE.MeshBasicMaterial({ color: 0x6f9bff, transparent: true, opacity: .5 }));
+ring.rotation.x = -Math.PI / 2; ring.position.y = -0.7; scene.add(ring);
 
 // ניצוצות
 const spark = (() => {
@@ -59,7 +120,8 @@ const spark = (() => {
 // ======================= לוח בצורת סליל (דינמי לפי אורך המשחק) =======================
 let N = 0, path = [], boardId = null, geo = { R: 11.5, inner: 7.6, H: 11, revs: 2 };
 const boardGroup = new THREE.Group(); scene.add(boardGroup);
-const flames = [], itemMeshes = [], tileMeshes = [];
+const flames = [], itemSets = [];
+let tiles = null, centerObj = null, centerDisc = null;
 const TYPE = { s: 'start', n: 'normal', t: 'trap', u: 'surprise', f: 'finish' };
 
 function layout(n) {
@@ -75,162 +137,221 @@ function layout(n) {
   scene.fog.near = R * 4; scene.fog.far = R * 8;
 }
 
-// התו של אייקון Font Awesome (מתוך ה-CSS), לציור על קנבס
+// התו של אייקון Font Awesome (מתוך ה-CSS), לציור על קנבס.
+// בגרסה 7 הערך הוא  "X" / ""  (עם טקסט חלופי) ולכן לוקחים רק את המחרוזת הראשונה.
+const faCache = new Map();
 function faChar(cls) {
+  if (faCache.has(cls)) return faCache.get(cls);
   const el = document.createElement('i'); el.className = 'fa-solid ' + cls; el.style.cssText = 'position:absolute;visibility:hidden';
   document.body.appendChild(el);
-  const c = getComputedStyle(el, '::before').content.replace(/^"|"$/g, '');
-  el.remove(); return c;
+  const m = getComputedStyle(el, '::before').content.match(/^(["'])(.*?)\1/);
+  el.remove();
+  const c = m ? m[2] : ''; if (c) faCache.set(cls, c); return c;
 }
 
-function tileTexture(i, type) {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
+function drawTile(g, x, y, size, i, type) {
   const th = (S && S.theme) || { tiles: ['#3a6fe6', '#eaf1ff'], icon: 'fa-menorah' };
   const base = { start: '#2fbf71', finish: '#f5b700', trap: '#d6333f', surprise: '#f2a900', normal: i % 2 ? th.tiles[1] : th.tiles[0] }[type];
+  g.save(); g.translate(x, y); g.scale(size / 256, size / 256);
   g.fillStyle = base; g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = '#ffffff88'; g.lineWidth = 10; g.strokeRect(8, 8, 240, 240);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
-  const dark = type === 'normal' && i % 2;
-  g.fillStyle = dark ? '#16307a' : '#fff';
-  if (type === 'normal') { g.font = '900 100px sans-serif'; g.fillText(String(i), 128, 150); }
+  g.strokeStyle = '#ffffff88'; g.lineWidth = 10; g.strokeRect(10, 10, 236, 236);
+  g.fillStyle = type === 'normal' && i % 2 ? '#16307a' : '#fff';
+  if (type === 'normal') { g.font = '900 112px sans-serif'; g.fillText(String(i), 128, 136); }
   else {
     const icon = faChar({ start: 'fa-flag-checkered', finish: th.icon, trap: 'fa-triangle-exclamation', surprise: 'fa-gift' }[type]);
     const label = { start: 'התחלה', finish: 'סיום', trap: 'מלכודת', surprise: 'הפתעה' }[type];
-    g.font = '900 100px "Font Awesome 7 Free"'; g.fillText(icon, 128, 100);
-    g.font = '900 54px sans-serif'; g.fillStyle = type === 'surprise' ? '#4a2c00' : '#fff'; g.fillText(label, 128, 190);
-    g.font = '800 34px sans-serif'; g.fillText(String(i), 128, 232);
+    if (type === 'surprise' || type === 'finish') g.fillStyle = '#4a2c00';
+    g.font = '900 96px "Font Awesome 7 Free"'; g.fillText(icon, 128, 78);
+    g.font = '900 56px sans-serif'; g.fillText(label, 128, 164);
+    g.font = '800 36px sans-serif'; g.fillText(String(i), 128, 216);
   }
-  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t;
+  g.restore();
 }
 
-// דגמי אלמנטי חנוכה קטנים שמוצבים על המשבצות
-// מטבע מסתובב עם אייקון (לאלמנטים של נושאים שאין להם דגם תלת-ממדי)
+// כל פני המשבצות בטקסטורה אחת (אטלס) ובגאומטריה אחת, וכל הקופסאות ב-InstancedMesh אחד:
+// 2 פקודות ציור ללוח שלם במקום כ-6 לכל משבצת.
+function buildTiles(b) {
+  const n = b.len, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+  const cell = Math.min(256, Math.floor((level >= 2 ? 1024 : 2048) / cols));
+  const c = document.createElement('canvas'); c.width = cols * cell; c.height = rows * cell;
+  const g = c.getContext('2d'); g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
+  const pos = new Float32Array(n * 12), nor = new Float32Array(n * 12), uv = new Float32Array(n * 8), idx = [];
+  const box = Box(2.7, .5, 2.9); box.setIndex([...box.index.array].filter((_, k) => k < 12 || k >= 24));   // בלי הפאה העליונה והתחתונה
+  const boxes = new THREE.InstancedMesh(box, boxMat, n);
+  const under = 1 / cell;   // שוליים קטנים כדי שצבע של משבצת שכנה באטלס לא יזלוג
+  for (let i = 0; i < n; i++) {
+    const type = TYPE[b.types[i]], p = path[i], cx = i % cols, cy = Math.floor(i / cols);
+    drawTile(g, cx * cell, cy * cell, cell, i, type);
+    const cs = Math.cos(p.th), sn = Math.sin(p.th);
+    // סדר: שמאל-למעלה, ימין-למעלה, ימין-למטה, שמאל-למטה – כך שהטקסט ישר למי שמסתכל מבחוץ אל המרכז
+    [[-1.35, 1.45, 0, 0], [-1.35, -1.45, 1, 0], [1.35, -1.45, 1, 1], [1.35, 1.45, 0, 1]].forEach(([lx, lz, u, v], k) => {
+      pos.set([p.x + lx * cs - lz * sn, p.y + .25, p.z + lx * sn + lz * cs], (i * 4 + k) * 3); nor[(i * 4 + k) * 3 + 1] = 1;
+      uv.set([(cx + (u ? 1 - under : under)) / cols, 1 - (cy + (v ? 1 - under : under)) / rows], (i * 4 + k) * 2);
+    });
+    const o = i * 4; idx.push(o, o + 3, o + 2, o, o + 2, o + 1);
+    _m.makeRotationY(-p.th).setPosition(p.x, p.y, p.z); boxes.setMatrixAt(i, _m);
+    boxes.setColorAt(i, _c.set(type === 'trap' ? 0x7a1d25 : 0x1d3f9c));
+  }
+  const tg = new THREE.BufferGeometry();
+  tg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); tg.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  tg.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); tg.setIndex(idx);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = level >= 2 ? 2 : 4;
+  topMat.map.dispose(); topMat.map = map;
+  const tops = new THREE.Mesh(tg, topMat);
+  boxes.frustumCulled = tops.frustumCulled = false;
+  boardGroup.add(boxes, tops);
+  tiles = { boxes, tops, pulse: new Map() };
+}
+// "קפיצה" קטנה של משבצת שדורכים עליה
+function pulseTiles(dt) {
+  if (!tiles || !tiles.pulse.size) return;
+  const pa = tiles.tops.geometry.attributes.position;
+  for (const [i, v0] of tiles.pulse) {
+    const v = Math.max(0, v0 - dt * 2.5), p = path[i], y = p.y + v * .45;
+    if (v > 0) tiles.pulse.set(i, v); else tiles.pulse.delete(i);
+    _m.makeRotationY(-p.th).setPosition(p.x, y, p.z); tiles.boxes.setMatrixAt(i, _m);
+    for (let k = 0; k < 4; k++) pa.setY(i * 4 + k, y + .25);
+  }
+  pa.needsUpdate = true; tiles.boxes.instanceMatrix.needsUpdate = true;
+}
+
+function buildPillars(n) {
+  const list = []; for (let i = 0; i < n; i += 3) list.push(path[i]);
+  const im = new THREE.InstancedMesh(Cyl(.18, .18, 1, 6, true), pillarMat, list.length);
+  list.forEach((p, k) => { const h = p.y + .6; im.setMatrixAt(k, _m.makeScale(1, h, 1).setPosition(p.x, h / 2 - .8, p.z)); });
+  im.frustumCulled = false; boardGroup.add(im);
+}
+
+// ---------- אלמנטים לאיסוף ----------
 function iconTexture(icon, fg, bg) {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-  g.fillStyle = bg; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill();
+  g.fillStyle = bg; g.fillRect(0, 0, 128, 128);
   g.strokeStyle = '#ffffffcc'; g.lineWidth = 6; g.beginPath(); g.arc(64, 64, 56, 0, 7); g.stroke();
   g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 64px "Font Awesome 7 Free"'; g.fillText(faChar(icon), 64, 68);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function makeIconCoin(icon, color, size = 1) {
-  const g = new THREE.Group();
-  const face = new THREE.MeshStandardMaterial({ map: iconTexture(icon, '#ffffff', color), roughness: .4, metalness: .2 });
-  const rim = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .7, roughness: .3 });
-  const coin = new THREE.Mesh(new THREE.CylinderGeometry(.48 * size, .48 * size, .12 * size, 28), [rim, face, face]);
-  coin.rotation.x = Math.PI / 2; coin.position.y = .6 * size; g.add(coin);
-  return g;
+// מטבע מסתובב עם אייקון (לנושאים שאין להם דגם תלת-ממדי): היקף זהב + שתי פאות עם אייקון
+function coinMeshes(icon, color, size = 1) {
+  const rim = bake([{ g: Cyl(.48, .48, .12, 24, true), c: 0xf6c443, p: [0, .6 * size, 0], r: [Math.PI / 2, 0, 0], s: size }]);
+  const a = new THREE.CircleGeometry(.48 * size, 24).translate(0, 0, .06 * size), b = a.clone().rotateY(Math.PI);
+  const face = new THREE.BufferGeometry(), na = a.attributes.position.count;
+  for (const k of ['position', 'normal', 'uv']) face.setAttribute(k, new THREE.Float32BufferAttribute([...a.attributes[k].array, ...b.attributes[k].array], a.attributes[k].itemSize));
+  face.setIndex([...a.index.array, ...[...b.index.array].map((i) => i + na)]); face.translate(0, .6 * size, 0);
+  const k = icon + color; if (!coinMats.has(k)) coinMats.set(k, new THREE.MeshLambertMaterial({ map: iconTexture(icon, '#ffffff', color) }));
+  return [[rim, litMat], [face, coinMats.get(k)]];
 }
-function makeElement(key) {
+function elementMeshes(key) {
   const th = S && S.theme;
-  if (th && th.id !== 'hanukkah' && th.elements && th.elements[key]) return makeIconCoin(th.elements[key].icon, th.tiles[0]);
-  const g = new THREE.Group();
-  const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .45, ...o });
-  const flame = () => { const f = new THREE.Mesh(new THREE.SphereGeometry(.13, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffa51f })); f.scale.set(.7, 1.5, .7); return f; };
+  if (th && th.id !== 'hanukkah' && th.elements && th.elements[key]) return coinMeshes(th.elements[key].icon, th.tiles[0]);
+  const lit = [], glow = [], F = 0xffa51f, gold = 0xf6c443;
   if (key === 'candle') {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(.17, .17, 1, 12), M(0x9ec5ff)); c.position.y = .5; g.add(c);
-    const f = flame(); f.position.y = 1.25; g.add(f);
+    lit.push({ g: Cyl(.17, .17, 1, 10), c: 0x9ec5ff, p: [0, .5, 0] });
+    glow.push({ g: Ball(.13), c: F, p: [0, 1.25, 0], s: [.7, 1.5, .7] });
   } else if (key === 'menorah') {
-    const gold = M(0xf6c443, { metalness: .8, roughness: .25 });
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(.3, .42, .12, 14), gold); b.position.y = .06; g.add(b);
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(.05, .07, .5, 8), gold); s.position.y = .3; g.add(s);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, .06, .1), gold); bar.position.y = .55; g.add(bar);
+    lit.push({ g: Cyl(.3, .42, .12, 12), c: gold, p: [0, .06, 0] }, { g: Cyl(.05, .07, .5, 6), c: gold, p: [0, .3, 0] }, { g: Box(1.5, .06, .1), c: gold, p: [0, .55, 0] });
     for (let k = 0; k < 9; k++) {
       const x = (k - 4) * .17, mid = k === 4;
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, mid ? .42 : .3, 6), M(0xfff2c4)); c.position.set(x, .55 + (mid ? .26 : .18), 0); g.add(c);
-      const f = flame(); f.scale.multiplyScalar(.45); f.position.set(x, .55 + (mid ? .56 : .42), 0); g.add(f);
+      lit.push({ g: Cyl(.03, .03, mid ? .42 : .3, 5), c: 0xfff2c4, p: [x, .55 + (mid ? .26 : .18), 0] });
+      glow.push({ g: Ball(.13, 6, 5), c: F, p: [x, .55 + (mid ? .56 : .42), 0], s: [.315, .675, .315] });
     }
   } else if (key === 'dreidel') {
-    const blue = M(0x2f6bff);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(.55, .5, .55), blue); body.position.y = .75; g.add(body);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(.39, .5, 4), blue); tip.rotation.x = Math.PI; tip.rotation.y = Math.PI / 4; tip.position.y = .25; g.add(tip);
-    const h = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, .35, 8), M(0xffd23f)); h.position.y = 1.15; g.add(h);
+    lit.push({ g: Box(.55, .5, .55), c: 0x2f6bff, p: [0, .75, 0] }, { g: new THREE.ConeGeometry(.39, .5, 4), c: 0x2f6bff, p: [0, .25, 0], r: [Math.PI, Math.PI / 4, 0] }, { g: Cyl(.05, .05, .35, 6), c: 0xffd23f, p: [0, 1.15, 0] });
   } else if (key === 'donut') {
-    const d = new THREE.Mesh(new THREE.TorusGeometry(.36, .17, 12, 24), M(0xd9964a)); d.rotation.x = Math.PI / 2; d.position.y = .22; g.add(d);
-    const gl = new THREE.Mesh(new THREE.TorusGeometry(.36, .15, 12, 24, Math.PI * 2), M(0xff6fb5)); gl.rotation.x = Math.PI / 2; gl.scale.set(1, 1, .6); gl.position.y = .3; g.add(gl);
+    lit.push({ g: Torus(.36, .17), c: 0xd9964a, p: [0, .22, 0], r: [Math.PI / 2, 0, 0] }, { g: Torus(.36, .15), c: 0xff6fb5, p: [0, .3, 0], r: [Math.PI / 2, 0, 0], s: [1, 1, .9] });
   } else if (key === 'latke') {
-    [[0, 0, .5, 0xc98a2b], [.3, .25, .32, 0xb87820]].forEach(([x, z, r, col], i) => {
-      const l = new THREE.Mesh(new THREE.CylinderGeometry(r, r * .95, .14, 18), M(col)); l.position.set(x, .08 + i * .1, z); g.add(l);
-    });
-  } else { // oil jug
-    const clay = M(0xb5651d);
-    const b = new THREE.Mesh(new THREE.SphereGeometry(.4, 16, 12), clay); b.scale.y = 1.1; b.position.y = .45; g.add(b);
-    const n = new THREE.Mesh(new THREE.CylinderGeometry(.13, .2, .3, 12), clay); n.position.y = .98; g.add(n);
-    const r = new THREE.Mesh(new THREE.TorusGeometry(.15, .04, 8, 14), clay); r.rotation.x = Math.PI / 2; r.position.y = 1.13; g.add(r);
-    const gold = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd23f })); gold.position.set(0, 1.3, 0); gold.scale.y = 1.4; g.add(gold);
+    lit.push({ g: Cyl(.5, .475, .14, 16), c: 0xc98a2b, p: [0, .08, 0] }, { g: Cyl(.32, .3, .14, 16), c: 0xb87820, p: [.3, .18, .25] });
+  } else { // פך שמן
+    lit.push({ g: Ball(.4, 14, 10), c: 0xb5651d, p: [0, .45, 0], s: [1, 1.1, 1] }, { g: Cyl(.13, .2, .3, 10), c: 0xb5651d, p: [0, .98, 0] }, { g: Torus(.15, .04, 6, 12), c: 0xb5651d, p: [0, 1.13, 0], r: [Math.PI / 2, 0, 0] });
+    glow.push({ g: Ball(.1, 8, 6), c: 0xffd23f, p: [0, 1.3, 0], s: [1, 1.4, 1] });
   }
-  g.scale.setScalar(.95);
-  return g;
+  return glow.length ? [[bake(lit), litMat], [bake(glow), glowMat]] : [[bake(lit), litMat]];
+}
+function buildItems(b) {
+  const byKey = new Map();
+  for (const [i, key] of Object.entries(b.items)) { if (!path[i]) continue; if (!byKey.has(key)) byKey.set(key, []); byKey.get(key).push({ p: path[i], ph: Math.random() * 6.28 }); }
+  for (const [key, list] of byKey) {
+    const meshes = elementMeshes(key).map(([g, mat]) => { const im = new THREE.InstancedMesh(g, mat, list.length); im.frustumCulled = false; boardGroup.add(im); return im; });
+    itemSets.push({ list, meshes });
+  }
+}
+function animateItems(time) {
+  for (const { list, meshes } of itemSets) {
+    list.forEach(({ p, ph }, k) => {
+      _m.compose(_p.set(p.x, p.y + .37 + Math.sin(time * 2 + ph) * .1, p.z), _q.setFromAxisAngle(Y_AXIS, time * 1.2 + ph), _s.setScalar(.95));
+      for (const im of meshes) im.setMatrixAt(k, _m);
+    });
+    for (const im of meshes) im.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// שחרור זיכרון הכרטיס הגרפי של הלוח הקודם (בלי זה כל משחק חדש/החלפת נושא מצטברים עד קריסת הדפדפן)
+function disposeBoard() {
+  boardGroup.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.isInstancedMesh) o.dispose();
+  });
+  boardGroup.clear(); flames.length = 0; itemSets.length = 0; tiles = null; centerDisc = null; centerObj = null;
 }
 
 function buildBoard(b) {
-  while (boardGroup.children.length) boardGroup.remove(boardGroup.children[0]);
-  flames.length = 0; itemMeshes.length = 0; tileMeshes.length = 0;
+  disposeBoard();
   layout(b.len);
-  const geo3 = new THREE.BoxGeometry(2.7, 0.5, 2.9);
-  for (let i = 0; i < b.len; i++) {
-    const type = TYPE[b.types[i]], p = path[i];
-    const side = new THREE.MeshStandardMaterial({ color: type === 'trap' ? 0x7a1d25 : 0x1d3f9c, roughness: .6 });
-    const top = new THREE.MeshStandardMaterial({ map: tileTexture(i, type), roughness: .45 });
-    const m = new THREE.Mesh(geo3, [side, side, top, side, side, side]);
-    m.position.set(p.x, p.y, p.z); m.rotation.y = -p.th;
-    boardGroup.add(m); m.userData = { baseY: p.y, pulse: 0 }; tileMeshes[i] = m;
-    if (i % 3 === 0) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, p.y + .8, 8), new THREE.MeshStandardMaterial({ color: 0x2a4fb5, transparent: true, opacity: .55 }));
-      col.position.set(p.x, (p.y - .8) / 2 - .05, p.z); boardGroup.add(col);
-    }
-    if (b.items[i]) {
-      const el = makeElement(b.items[i]);
-      // בצד המשבצת כדי שלא יסתיר את המספר ואת הדמות
-      el.userData = { baseY: p.y + .25, ph: Math.random() * 6.28 };
-      el.position.set(p.x, p.y + .25, p.z);
-      boardGroup.add(el); itemMeshes.push(el);
-    }
+  if (renderer) {
+    buildTiles(b); buildPillars(b.len); buildItems(b);
+    if (S && S.theme && S.theme.center !== 'menorah') buildIconCenter(S.theme); else buildMenorah();
   }
-  if (S && S.theme && S.theme.center !== 'menorah') buildIconCenter(S.theme); else buildMenorah();
   boardId = b.id;
+  if (renderer && !compiled) { compiled = true; renderer.compile(scene, camera); }   // הכנה מראש, כדי שזריקת הקוביות הראשונה לא תיתקע
 }
+let compiled = false;
 
 function buildIconCenter(th) {
-  const g = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .8, roughness: .25, emissive: 0x3a2800 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.1, .8, 32), gold); base.position.y = -.4; g.add(base);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.3, .45, 2.6, 16), gold); stem.position.y = 1.1; g.add(stem);
-  const disc = makeIconCoin(th.icon, th.tiles[0], 5.2); disc.position.y = .1; disc.userData.spin = true; g.add(disc);
-  g.userData.disc = disc;
+  const g = new THREE.Group(), gold = 0xf6c443;
+  g.add(new THREE.Mesh(bake([{ g: Cyl(2.6, 3.1, .8, 28), c: gold, p: [0, -.4, 0] }, { g: Cyl(.3, .45, 2.6, 12), c: gold, p: [0, 1.1, 0] }]), litMat));
+  const disc = new THREE.Group(); disc.position.y = .1; g.add(disc);
+  for (const [cg, mat] of coinMeshes(th.icon, th.tiles[0], 5.2)) disc.add(new THREE.Mesh(cg, mat));
+  const lampG = Ball(.26), lampM = lampMat; lampMat.color.set(th.accent || '#ffd23f');
   for (let k = 0; k < 9; k++) {   // 9 אורות סביב הבסיס – נדלקים לפי התקדמות המוביל (כמו נרות החנוכייה)
-    const a = (k / 9) * Math.PI * 2;
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(.26, 12, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(th.accent || '#ffd23f') }));
+    const a = (k / 9) * Math.PI * 2, lamp = new THREE.Mesh(lampG, lampM);
     lamp.position.set(Math.cos(a) * 2.75, .15, Math.sin(a) * 2.75); lamp.visible = false; g.add(lamp); flames.push(lamp);
   }
   g.scale.setScalar(Math.max(.5, Math.min(1.5, geo.inner / 8.2)));
-  centerDisc = disc;
-  boardGroup.add(g);
+  centerDisc = disc; boardGroup.add(g);
 }
-let centerDisc = null;
 
 function buildMenorah() {
-  centerDisc = null;
-  const g = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: 0xf6c443, metalness: .8, roughness: .25, emissive: 0x4a3200 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3, .8, 24), gold); base.position.y = -.4; g.add(base);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.35, .5, 4, 16), gold); stem.position.y = 1.6; g.add(stem);
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(9.4, .3, .5), gold); bar.position.y = 3.2; g.add(bar);
+  const g = new THREE.Group(), gold = 0xf6c443;
+  const parts = [{ g: Cyl(2.4, 3, .8, 24), c: gold, p: [0, -.4, 0] }, { g: Cyl(.35, .5, 4, 12), c: gold, p: [0, 1.6, 0] }, { g: Box(9.4, .3, .5), c: gold, p: [0, 3.2, 0] }];
+  const flG = Ball(.24), flM = flameMat;
   for (let k = 0; k < 9; k++) {
-    const x = (k - 4) * 1.1, mid = k === 4;
-    const y0 = mid ? 4.5 : 3.2;
-    const candle = new THREE.Mesh(new THREE.CylinderGeometry(.17, .17, mid ? 2.2 : 1.4, 10), new THREE.MeshStandardMaterial({ color: mid ? 0xfff2c4 : 0x9ec5ff, emissive: 0x111111 }));
-    candle.position.set(x, y0 + (mid ? 1.1 : .7), 0); g.add(candle);
-    const fl = new THREE.Mesh(new THREE.SphereGeometry(.24, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffa51f }));
-    fl.scale.set(.7, 1.5, .7); fl.position.set(x, y0 + (mid ? 2.5 : 1.7), 0); fl.visible = false; g.add(fl);
-    flames.push(fl);
+    const x = (k - 4) * 1.1, mid = k === 4, y0 = mid ? 4.5 : 3.2;
+    if (mid) parts.push({ g: Cyl(.2, .2, 1.3, 8), c: gold, p: [0, 3.85, 0] });
+    parts.push({ g: Cyl(.17, .17, mid ? 2.2 : 1.4, 8), c: mid ? 0xfff2c4 : 0x9ec5ff, p: [x, y0 + (mid ? 1.1 : .7), 0] });
+    const fl = new THREE.Mesh(flG, flM);
+    fl.scale.set(.7, 1.5, .7); fl.position.set(x, y0 + (mid ? 2.5 : 1.7), 0); fl.visible = false; g.add(fl); flames.push(fl);
   }
+  g.add(new THREE.Mesh(bake(parts), litMat));
   g.scale.setScalar(Math.max(.5, Math.min(1.6, geo.inner / 8.2)));
-  boardGroup.add(g);
+  centerObj = g; boardGroup.add(g);
 }
 
 // ======================= דמויות =======================
-const tokens = new Map();   // id -> { group, shown, hop, label, ... }
+// כל חלקי הדמויות מצוירים ב-InstancedMesh משותף (4 פקודות ציור לכל השחקנים יחד, גם ל-50)
+const tokens = new Map();   // id -> { group, shown, target, label, ... }
+const MAX_TOKENS = 64;
+const tokenParts = (() => {
+  const mk = (g, m) => { const im = new THREE.InstancedMesh(g, m, MAX_TOKENS); im.count = 0; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(im); return im; };
+  const eyes = [-.16, .16].flatMap((x) => [{ g: Ball(.1, 8, 6), c: 0xffffff, p: [x, 1.1, .38] }, { g: Ball(.05, 6, 5), c: 0x111111, p: [x, 1.1, .47] }]);
+  return {
+    body: mk(Cyl(.42, .5, 1.35, 16).translate(0, .85, 0), new THREE.MeshLambertMaterial()),
+    drip: mk(new THREE.SphereGeometry(.43, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.52, 0), new THREE.MeshLambertMaterial()),
+    fixed: mk(bake([{ g: Cyl(.62, .66, .16, 18), c: 0xffffff, p: [0, .08, 0] }, ...eyes, { g: Torus(.12, .025, 5, 10, Math.PI), c: 0x331111, p: [0, .93, .46], r: [0, 0, Math.PI] }]), litMat),
+    flame: mk(Ball(.2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffb02e }))
+  };
+})();
+const activeGlow = new THREE.Mesh(new THREE.RingGeometry(.9, 1.15, 28), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide, transparent: true, opacity: .9 }));
+activeGlow.rotation.x = -Math.PI / 2; activeGlow.visible = false; scene.add(activeGlow);
+
 function nameSprite(text, color) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
   const g = c.getContext('2d');
@@ -238,37 +359,21 @@ function nameSprite(text, color) {
   const w = Math.min(500, g.measureText(text).width + 50);
   g.fillStyle = '#0b1d4acc'; g.strokeStyle = color; g.lineWidth = 8;
   g.beginPath(); g.roundRect(256 - w / 2, 14, w, 100, 40); g.fill(); g.stroke();
-  g.fillStyle = '#fff'; g.fillText(text, 256, 68, 480);
+  g.fillStyle = '#fff'; g.fillText(text, 256, 68, 460);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
-  s.scale.set(3.4, .85, 1); s.renderOrder = 10; return s;
+  s.position.y = 3; s.scale.set(3.4, .85, 1); s.renderOrder = 10; return s;
 }
-
+function dropLabel(t) { if (!t.label) return; t.group.remove(t.label); t.label.material.map.dispose(); t.label.material.dispose(); t.label = null; }
+// תווית השם נוצרת רק כשצריך להציג אותה (עם 50 שחקנים רק המובילים והתור הנוכחי מוצגים)
+function showLabel(t, on) {
+  if (on && !t.label && renderer) { t.label = nameSprite(t.name, t.color); t.group.add(t.label); }
+  if (t.label) t.label.visible = on;
+}
 function makeToken(p) {
-  const group = new THREE.Group();
+  const group = new THREE.Group(); scene.add(group);
   const col = new THREE.Color(p.color);
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(.42, .5, 1.35, 20), new THREE.MeshStandardMaterial({ color: col, roughness: .35 }));
-  body.position.y = .85; group.add(body);
-  const drip = new THREE.Mesh(new THREE.SphereGeometry(.43, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: col.clone().lerp(new THREE.Color(0xffffff), .35) }));
-  drip.position.y = 1.52; group.add(drip);
-  const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(.62, .66, .16, 24), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .3 }));
-  baseRing.position.y = .08; group.add(baseRing);
-  const face = new THREE.Group(); // פנים שמסתכלות על המצלמה
-  [-.16, .16].forEach((x) => {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(.1, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffffff })); e.position.set(x, 1.1, .38);
-    const pu = new THREE.Mesh(new THREE.SphereGeometry(.05, 8, 8), new THREE.MeshBasicMaterial({ color: 0x111111 })); pu.position.set(x, 1.1, .47);
-    face.add(e, pu);
-  });
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(.12, .025, 6, 14, Math.PI), new THREE.MeshBasicMaterial({ color: 0x331111 }));
-  smile.position.set(0, .93, .4); smile.rotation.z = Math.PI; face.add(smile);
-  group.add(face);
-  const flame = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffb02e }));
-  flame.scale.set(.7, 1.5, .7); flame.position.y = 2.0; group.add(flame);
-  const glow = new THREE.Mesh(new THREE.RingGeometry(.9, 1.15, 32), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide, transparent: true, opacity: .9 }));
-  glow.rotation.x = -Math.PI / 2; glow.position.y = .06; glow.visible = false; group.add(glow);
-  const label = nameSprite(p.name, p.color); label.position.y = 3.0; group.add(label);
-  scene.add(group);
-  return { group, face, flame, glow, label, name: p.name, shown: p.pos, hop: 0, color: p.color };
+  return { group, col, drip: col.clone().lerp(new THREE.Color(0xffffff), .35), label: null, name: p.name, shown: p.pos, target: p.pos, speed: 2.6, moveFrom: p.pos, color: p.color };
 }
 
 // ======================= קוביות =======================
@@ -284,32 +389,32 @@ function pipTexture(v) {
   spots.forEach(([x, y]) => { g.beginPath(); g.arc(30 + x * 34, 30 + y * 34, v === 1 ? 17 : 11, 0, 7); g.fill(); });
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const diceMats = FACE_VALUES.map((v) => new THREE.MeshStandardMaterial({ map: pipTexture(v), roughness: .35 }));
+const diceMats = FACE_VALUES.map((v) => new THREE.MeshLambertMaterial({ map: pipTexture(v) }));
+const diceGeo = Box(2.2, 2.2, 2.2);
 const diceMeshes = [0, 1].map((k) => {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 2.2), diceMats); m.position.x = k ? 1.9 : -1.9; dice.add(m);
+  const m = new THREE.Mesh(diceGeo, diceMats); m.position.x = k ? 1.9 : -1.9; dice.add(m);
   return { mesh: m, axis: new THREE.Vector3(), final: new THREE.Quaternion(), baseX: m.position.x };
 });
 let rollAnim = null;
 function startRoll(values) {
-  const T = 2.5;
   diceMeshes.forEach((d, k) => {
-    const v = values[k], idx = FACE_VALUES.indexOf(v);
-    d.final.setFromUnitVectors(FACE_NORMALS[idx], new THREE.Vector3(0, 1, 0));
-    d.final.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28));
+    // הערך שיצא פונה אל הצופים (קודם הוא היה בפאה העליונה, ומול הצופים נראה מספר אחר)
+    d.final.setFromUnitVectors(FACE_NORMALS[FACE_VALUES.indexOf(values[k])], FACE_NORMALS[4]);
+    d.final.premultiply(_q.setFromAxisAngle(FACE_NORMALS[4], (Math.random() - .5) * .5));
+    d.final.premultiply(_q.setFromEuler(_e.set(.42, k ? -.3 : .3, 0)));
     d.axis.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize();
     d.spin = 12 + Math.random() * 8;
   });
-  rollAnim = { t0: performance.now(), T };
+  rollAnim = { t0: performance.now(), T: 2.3 };
   dice.visible = true;
 }
 function updateDice(now) {
   if (!rollAnim) return;
-  const t = (now - rollAnim.t0) / 1000, u = Math.min(1, t / rollAnim.T);
+  if (now - rollAnim.t0 > 3500) { dice.visible = false; rollAnim = null; return; }
+  const t = Math.max(0, (now - rollAnim.t0) / 1000), u = Math.min(1, t / rollAnim.T);
   diceMeshes.forEach((d, k) => {
-    const ang = d.spin * (1 - u) * (1 - u);
-    const q = new THREE.Quaternion().setFromAxisAngle(d.axis, ang);
-    d.mesh.quaternion.copy(d.final).premultiply(q);
-    d.mesh.position.y = Math.abs(Math.sin(t * 7 + k)) * 2.2 * (1 - u) * (1 - u) + 0;
+    d.mesh.quaternion.copy(d.final).premultiply(_q.setFromAxisAngle(d.axis, d.spin * (1 - u) * (1 - u)));
+    d.mesh.position.y = Math.abs(Math.sin(t * 7 + k)) * 2.2 * (1 - u) * (1 - u);
     d.mesh.position.x = d.baseX + Math.sin(t * 3 + k * 2) * .5 * (1 - u);
   });
 }
@@ -326,24 +431,29 @@ function onState(s) {
   if (!prev || prev.rollId !== s.rollId) {
     if (s.phase === 'rolling' && s.dice) startRoll(s.dice);
   }
+  if (s.phase === 'lobby' && rollAnim) { rollAnim = null; dice.visible = false; }
   if (prev && prev.phase !== 'finished' && s.phase === 'finished') confetti();
-  firstState = false;
 }
 
 function syncPlayers(snap) {
   const ids = new Set(S.players.map((p) => p.id));
-  for (const [id, t] of tokens) if (!ids.has(id)) { scene.remove(t.group); tokens.delete(id); }
+  for (const [id, t] of tokens) if (!ids.has(id)) { dropLabel(t); scene.remove(t.group); tokens.delete(id); }
   for (const p of S.players) {
     let t = tokens.get(p.id);
     if (!t) { t = makeToken(p); tokens.set(p.id, t); }
-    if (t.name !== p.name) { t.group.remove(t.label); t.label = nameSprite(p.name, p.color); t.label.position.y = 3.0; t.group.add(t.label); t.name = p.name; }
-    t.target = p.pos; t.connected = p.connected; if (snap) t.shown = p.pos;
+    if (t.name !== p.name) { dropLabel(t); t.name = p.name; }
+    if (snap) { t.shown = t.target = t.moveFrom = p.pos; t.moving = false; }
+    else if (t.target !== p.pos) {
+      // מהירות לפי המרחק: גם אחרי פיגור או החלפת מקומות רחוקה הכלי מגיע תוך כ-5 שניות, כמו שהשרת מצפה
+      t.target = p.pos; t.moveFrom = t.shown; t.speed = Math.max(2.6, Math.abs(p.pos - t.shown) / 4.8);
+    }
   }
 }
 
 function renderHud(prev) {
   const s = S, byId = new Map(s.players.map((p) => [p.id, p]));
   const inLobby = s.phase === 'lobby';
+  document.body.classList.toggle('ingame', !inLobby);
   // באנר
   const b = $('banner');
   if (s.banner && (!prev || !prev.banner || prev.banner.id !== s.banner.id)) {
@@ -352,32 +462,32 @@ function renderHud(prev) {
   // שחקנים
   const manyPl = s.players.length > 8;
   const pl = $('players');
-  pl.classList.toggle('many', manyPl);
+  pl.classList.toggle('many', manyPl); document.body.classList.toggle('manypl', manyPl);
   if (manyPl) {
     const cols = s.players.length > 30 ? 3 : 2, rows = Math.ceil(s.players.length / cols), rowH = Math.min(5.2, 74 / rows);
-    pl.style.setProperty('--cols', cols); pl.style.setProperty('--rowh', rowH + 'vh'); pl.style.setProperty('--fs', (rowH * 0.5) + 'vh');
+    pl.style.setProperty('--cols', cols); pl.style.setProperty('--colw', (cols === 3 ? 7.7 : 11.5) + 'vw'); pl.style.setProperty('--rowh', rowH + 'vh'); pl.style.setProperty('--fs', (rowH * (cols === 3 ? 0.4 : 0.5)) + 'vh');
   } else { pl.style.removeProperty('--cols'); pl.style.removeProperty('--rowh'); pl.style.removeProperty('--fs'); }
-  $('players').innerHTML = inLobby ? '' : manyPl ? s.players.map((p) => `<div class="pl c ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}"><span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span><span class="meta">${L(p.pos)}</span></div>`).join('') + (s.dir === -1 ? '<div class="dirnote" style="grid-column:1/-1">' + I('repeat') + ' סדר התורות הפוך</div>' : '') : s.players.map((p) => {
+  setHtml(pl, inLobby ? '' : manyPl ? s.players.map((p) => `<div class="pl c ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}"><span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span><span class="meta">${L(p.pos)}</span></div>`).join('') + (s.dir === -1 ? '<div class="dirnote" style="grid-column:1/-1">' + I('repeat') + ' סדר התורות הפוך</div>' : '') : s.players.map((p) => {
     const l = p.lifelines;
     return `<div class="pl ${p.id === s.turnPlayerId ? 'active' : ''} ${p.connected ? '' : 'off'}">
-      <span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span>
-      <span class="ll"><span class="${l.audience ? '' : 'used'}">${I('users')} ${L(l.audience)}</span> <span class="${l.fifty ? '' : 'used'}">${I('scissors')} ${L(l.fifty)}</span> <span class="${l.swap ? '' : 'used'}">${I('shuffle')} ${L(l.swap || 0)}</span></span>
-      <span class="meta">${I('fire-flame-curved')} ${L(p.elements + '/' + s.elementsNeeded)} · ${L(p.pos + '/' + (s.board.len - 1))}${p.skip ? ' ' + I('forward-step') : ''}${p.slow ? ' ' + I('hourglass-half') : ''}${p.freePass ? ' ' + I('ticket') : ''}</span></div>`;
-  }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : '');
+      <span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span><span class="pos">${L(p.pos + '/' + (s.board.len - 1))}</span>
+      <div class="sub2"><span class="ll"><span class="${l.audience ? '' : 'used'}">${I('users')} ${L(l.audience)}</span><span class="${l.fifty ? '' : 'used'}">${I('scissors')} ${L(l.fifty)}</span><span class="${l.swap ? '' : 'used'}">${I('shuffle')} ${L(l.swap || 0)}</span></span>
+      <span class="meta">${p.skip ? I('forward-step') + ' ' : ''}${p.slow ? I('hourglass-half') + ' ' : ''}${p.freePass ? I('ticket') + ' ' : ''}${I('star')} ${L(p.elements + '/' + s.elementsNeeded)}</span></div></div>`;
+  }).join('') + (s.dir === -1 && !inLobby ? '<div class="dirnote">' + I('repeat') + ' סדר התורות הפוך</div>' : ''));
   // נושא: כותרות, ובלובי – כפתורי בחירה
   if (s.theme) {
-    $('logo').innerHTML = `${I(s.theme.icon.replace(/^fa-/, ''))} <span id="logoTxt">${esc(s.theme.title)}</span>`;
-    $('lobbyTitle').innerHTML = `${I(s.theme.icon.replace(/^fa-/, ''))} ${esc(s.theme.title)}`;
+    setHtml($('logo'), `${I(s.theme.icon.replace(/^fa-/, ''))} <span id="logoTxt">${esc(s.theme.title)}</span>`);
+    setHtml($('lobbyTitle'), `${I(s.theme.icon.replace(/^fa-/, ''))} ${esc(s.theme.title)}`);
     document.title = s.theme.title + ' – מסך המשחק';
     document.documentElement.style.setProperty('--accent', s.theme.accent || '#ffd23f');
   }
   if (inLobby && s.themes) {
-    $('themePick').innerHTML = s.themes.map((t) => `<button type="button" class="th${s.theme && t.id === s.theme.id ? ' on' : ''}" data-theme="${t.id}">${I(t.icon.replace(/^fa-/, ''))} ${esc(t.name)}</button>`).join('');
+    setHtml($('themePick'), s.themes.map((t) => `<button type="button" class="th${s.theme && t.id === s.theme.id ? ' on' : ''}" data-theme="${t.id}">${I(t.icon.replace(/^fa-/, ''))} ${esc(t.name)}</button>`).join(''));
   }
   // לובי
   $('lobby').classList.toggle('hidden', !(inLobby));
   $('lobbyPlayers').classList.toggle('small', s.players.length > 12);
-  $('lobbyPlayers').innerHTML = s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}${kickArm === p.id ? ' arm' : ''}" data-kick="${p.id}" title="לחיצה כפולה – הסרה מהמשחק"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join('');
+  setHtml($('lobbyPlayers'), s.players.map((p) => `<span class="chip${p.connected ? '' : ' off'}${kickArm === p.id ? ' arm' : ''}" data-kick="${p.id}" title="לחיצה כפולה – הסרה מהמשחק"><span class="cd" style="background:${p.color}"></span>${esc(p.name)}${p.connected ? '' : ' ' + I('link-slash')}</span>`).join(''));
   $('menuBtn').classList.toggle('hidden', inLobby);
   const canPause = ['rolling', 'question', 'reveal', 'moving', 'effect', 'choose', 'roulette'].includes(s.phase);
   $('pauseBtn').classList.toggle('hidden', !canPause || !canControl);
@@ -386,12 +496,12 @@ function renderHud(prev) {
   $('holdOverlay').classList.toggle('hidden', !s.onHold);
   if (inLobby) $('confirmLobby').classList.add('hidden');
   const nOn = s.players.filter((p) => p.connected).length;
-  $('lobbyHint').innerHTML = nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…';
+  setHtml($('lobbyHint'), nOn ? `${nOn} שחקנים מחוברים · את המשחק מתחילים מהמסך הזה: לחצו על הכפתור או על Enter` : 'ממתינים לשחקנים…');
   $('startBtn').style.display = nOn ? '' : 'none';
   $('miniQr').classList.toggle('hidden', inLobby || !joinInfo || (s.phase === 'finished' && s.players.length > 12));   // בטבלת סיום גדולה ה-QR לא מסתיר שורות
   // קוביות
   const dc = $('diceChip');
-  if (s.dice && ['question', 'reveal', 'moving', 'effect'].includes(s.phase)) { dc.innerHTML = `${I('dice')} ${s.dice[0]} + ${s.dice[1]} = ${s.dice[0] + s.dice[1]}`; dc.classList.remove('hidden'); } else dc.classList.add('hidden');
+  if (s.dice && ['question', 'reveal', 'moving', 'effect'].includes(s.phase)) { setHtml(dc, `${I('dice')} ${s.dice[0]} + ${s.dice[1]} = ${s.dice[0] + s.dice[1]}`); dc.classList.remove('hidden'); } else dc.classList.add('hidden');
   // שאלה
   renderQuestion();
   renderRoulette(s);
@@ -399,21 +509,21 @@ function renderHud(prev) {
   const ef = $('effect');
   if (s.phase === 'choose') {
     const cp = byId.get(s.turnPlayerId);
-    ef.className = 'surprise'; $('effectIcon').innerHTML = I('gift');
+    ef.className = 'surprise'; setHtml($('effectIcon'), I('gift'));
     $('effectText').textContent = `${cp ? cp.name : ''} נחת/ה על הפתעה ובוחר/ת בטלפון…`;
-    $('effectSub').innerHTML = `<span>${I('road-barrier')} מכשול לשחקן אחר</span><span>${I('rocket')} קפיצה 5 קדימה</span><span>${I('ticket')} פטור משאלה בתור הבא</span><span>${I('repeat')} היפוך סדר התורות</span>`;
+    setHtml($('effectSub'), `<span>${I('road-barrier')} מכשול לשחקן אחר</span><span>${I('rocket')} קפיצה 5 קדימה</span><span>${I('ticket')} פטור משאלה בתור הבא</span><span>${I('repeat')} היפוך סדר התורות</span>`);
     ef.classList.remove('hidden'); ef.dataset.k = '';
   } else if (s.phase === 'effect' && s.effect) {
-    $('effectSub').innerHTML = '';
+    setHtml($('effectSub'), '');
     if (ef.dataset.k !== String(s.banner && s.banner.id)) { ef.className = s.effect.type; ef.dataset.k = String(s.banner && s.banner.id); void ef.offsetWidth; }
-    $('effectIcon').innerHTML = I(s.effect.icon.replace(/^fa-/, '')); $('effectText').textContent = s.effect.text; ef.classList.remove('hidden');
+    setHtml($('effectIcon'), I(s.effect.icon.replace(/^fa-/, ''))); $('effectText').textContent = s.effect.text; ef.classList.remove('hidden');
   } else { ef.classList.add('hidden'); ef.dataset.k = ''; }
   // ניצחון
   const w = $('winner');
   if (s.phase === 'finished') {
     const win = byId.get(s.winnerId);
     $('winName').textContent = win ? win.name : '';
-    $('winBoard').innerHTML = standingsTable(s.standings || [], s.board.len - 1);
+    setHtml($('winBoard'), standingsTable(s.standings || [], s.board.len - 1));
     w.classList.remove('hidden'); startAutoRestart();
   } else { w.classList.add('hidden'); stopAutoRestart(); }
 }
@@ -441,13 +551,13 @@ function renderQuestion() {
   const s = S, q = s.question, box = $('question');
   const show = q && ['question', 'reveal'].includes(s.phase);
   box.classList.toggle('hidden', !show);
-  if (!show) { lastQId = null; return; }
+  if (!show) return;
   const cur = s.players.find((p) => p.id === s.turnPlayerId);
-  $('qWho').innerHTML = q.challenge ? `${I('skull-crossbones')} מלכודת אתגר – ${esc(cur ? cur.name : '')} חייב/ת לענות נכון כדי להינצל` : `${I('circle-question')} השאלה של ${esc(cur ? cur.name : '')}`;
+  setHtml($('qWho'), q.challenge ? `${I('skull-crossbones')} מלכודת אתגר – ${esc(cur ? cur.name : '')} חייב/ת לענות נכון כדי להינצל` : `${I('circle-question')} השאלה של ${esc(cur ? cur.name : '')}`);
   box.classList.toggle('challenge', !!q.challenge);
-  $('qText').textContent = q.text;
+  setText($('qText'), q.text);
   const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;
-  $('qOptions').innerHTML = q.options.map((o, i) => {
+  setHtml($('qOptions'), q.options.map((o, i) => {
     let cls = '';
     if (q.hidden.includes(i)) cls += ' hide';
     if (q.revealed) { if (i === q.correct) cls += ' right pulse'; else if (i === q.chosen) cls += ' wrong'; }
@@ -455,14 +565,13 @@ function renderQuestion() {
     return `<div class="opt${cls}"><div class="bar" style="width:${a.counts ? pct : 0}%"></div>
       <span class="letter" style="background:${LCOL[i]}">${LETTERS[i]}</span><span class="txt">${esc(o)}</span>
       ${a.counts ? `<span class="cnt">${L(a.counts[i])} ${I('users')} · ${L(pct + '%')}</span>` : ''}</div>`;
-  }).join('');
+  }).join(''));
   let st = '';
   if (a.state === 'open') st = `${I('users')} הקהל מצביע בטלפונים… ${L(a.voted + '/' + a.eligible)}`;
   else if (q.revealed && q.chosen === -1) st = I('clock') + ' נגמר הזמן!';
   else if (q.hidden.length) st = I('scissors') + ' 50:50 – נשארו שתי תשובות';
-  $('qStatus').innerHTML = st;
+  setHtml($('qStatus'), st);
 }
-let lastQId = null;
 
 // טיימר
 const nowS = () => (S && S.onHold && S.holdAt ? S.holdAt : Date.now() + clockOffset);   // בזמן השהיה השעון קפוא
@@ -520,108 +629,152 @@ function renderRoulette(s) {
 
 function tickTimer() {
   const q = S && S.question, bar = $('qTimerBar'), num = $('qTimerNum');
-  if (!q || S.phase !== 'question') { bar.style.transform = 'scaleX(1)'; num.textContent = ''; return; }
+  if (!q || S.phase !== 'question') { bar.style.transform = 'scaleX(1)'; setText(num, ''); return; }
   const a = q.audience;
   if (a.state === 'open') {
     const left = Math.max(0, a.endsAt - nowS()) / 1000;
-    bar.style.transform = `scaleX(${left / 15})`; num.textContent = `הצבעת קהל ${Math.ceil(left)}`; bar.classList.remove('low'); return;
+    bar.style.transform = `scaleX(${left / 15})`; setText(num, `הצבעת קהל ${Math.ceil(left)}`); bar.classList.remove('low'); return;
   }
   if (!q.deadline) return;
   const left = Math.max(0, q.deadline - nowS()) / 1000;
-  bar.style.transform = `scaleX(${Math.min(1, left / 30)})`; num.textContent = Math.ceil(left);
+  bar.style.transform = `scaleX(${Math.min(1, left / 30)})`; setText(num, String(Math.ceil(left)));
   bar.classList.toggle('low', left < 8);
 }
 
 // ======================= לולאת רינדור =======================
 const focus = new THREE.Vector3(), tgt = new THREE.Vector3(), centerV = new THREE.Vector3();
-let zoom = 0, camAng = 0.6, camTargetY = 5, camR = 33, viewY = 0, last = performance.now();
+let zoom = 0, camAng = 0.6, camTargetY = 5, camR = 33, viewY = 0, last = performance.now(), lastTick = 0, lastRaf = last;
 function resize() {
   const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (!renderer) return;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2, Math.sqrt(QUALITY[level].px / Math.max(1, w * h))));
+  renderer.setSize(w, h, false);
+}
+function setLevel(l) {
+  level = l; document.body.dataset.q = l; document.body.classList.toggle('lite', l >= 1);
+  resize();
 }
 const baseR = () => Math.max(geo.R * 3.2, geo.H * 3.6) * (innerWidth / innerHeight < 1.5 ? 1.2 : 1);
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); setLevel(level);
 
+// מדידת קצב: רק בזמן רינדור רציף (בלי הגבלת קצב), בחלונות של כ-2 שניות
+const perf = { acc: 0, n: 0, bad: 0, skipUntil: performance.now() + 2500 };
+function measure(gap, now) {
+  if (level >= 3 || /^[0-3]$/.test(forcedQ || '') || now < perf.skipUntil || document.hidden || gap > 1500) { perf.acc = perf.n = 0; return; }
+  perf.acc += gap; perf.n++;
+  if (perf.acc < 2000) return;
+  const avg = perf.acc / perf.n; perf.acc = perf.n = 0;
+  // עד רמה 2 שואפים ל-40 פריימים ומעלה; לרמה 3 יורדים רק מתחת ל-25 (מסך של 30Hz לא צריך לרדת עד הסוף)
+  perf.bad = avg > (level < 2 ? 25 : 40) ? perf.bad + 1 : 0;
+  if (perf.bad >= 2 || avg > 60) { perf.bad = 0; perf.skipUntil = now + 800; setLevel(level + 1); store('hm_q', level); }
+}
+
+const isOpen = (id) => !$(id).classList.contains('hidden');
+const leadersBuf = [];
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  requestAnimationFrame(frame);   // בתחילת הפונקציה: שגיאה בפריים אחד לא עוצרת את המסך
+  const rafGap = now - lastRaf; lastRaf = now;
+  frameRoulette();
+  if (now - lastTick > 100) { lastTick = now; tickTimer(); }
+  if (!renderer) return;
+  // מסך מלא מכסה את הלוח (רולטה, השהיה, מדריך, אישור) – אין טעם לצייר תלת-ממד מתחתיו
+  if (rl || (S && S.onHold) || guideOpen() || confirmOpen()) { last = now; perf.acc = perf.n = 0; return; }
+  const phase = S ? S.phase : 'lobby', dim = phase === 'lobby' || phase === 'finished';
+  let busy = !!rollAnim || zoom > .02 || phase === 'moving';
+  const fps = dim ? Math.min(20, QUALITY[level].ambientFps) : busy ? 60 : QUALITY[level].ambientFps;
+  if (fps < 60) { if (now - last < 1000 / fps - 4) return; perf.acc = perf.n = 0; } else measure(rafGap, now);
+  // זמן אמיתי (עד רבע שנייה): גם ב-10 פריימים לשנייה הכלים זזים במהירות הנכונה ולא מפגרים אחרי השרת
+  const dt = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now;
   const time = now / 1000;
+
   // תנועת דמויות
-  let leaderPos = 0, activeT = null;
-  // קבוצות לפי משבצת (פעם אחת בכל פריימ), ומי המובילים – לפי זה מסדרים כלים ומציגים שמות כשיש הרבה שחקנים
+  let leaderPos = 0, activeT = null, n = 0;
   const groups = new Map();
-  for (const t of tokens.values()) { const key = Math.round(t.shown); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(t); }
+  for (const t of tokens.values()) { t.key = Math.round(t.shown); const g = groups.get(t.key); if (g) g.push(t); else groups.set(t.key, [t]); }
   const many = tokens.size > 12;
-  const leaders = new Set(many ? [...tokens.entries()].sort((a, b) => b[1].shown - a[1].shown).slice(0, 5).map((e) => e[0]) : []);
+  leadersBuf.length = 0;
+  if (many) { for (const t of tokens.values()) leadersBuf.push(t); leadersBuf.sort((a, b) => b.shown - a.shown); leadersBuf.length = 5; }
+  const scale = many ? .78 : 1;
   for (const [id, t] of tokens) {
     // הגנה: אורך הלוח משתנה בין משחקים, ולכן אף כלי לא יכול להיות מחוץ למסלול
-    const target = Math.max(0, Math.min(N - 1, t.target ?? 0));
+    const target = Math.max(0, Math.min(N - 1, t.target));
     if (t.shown > N - 1) t.shown = N - 1;
     const diff = target - t.shown;
-    const before = t.shown, wasMoving = !!t.moving;
-    if (Math.abs(diff) > 0.001) { t.shown += Math.sign(diff) * Math.min(Math.abs(diff), dt * 2.6); t.moving = true; if (!wasMoving) t.moveFrom = before; } else { t.shown = target; t.moving = false; }
+    if (Math.abs(diff) > 0.001) { t.shown += Math.sign(diff) * Math.min(Math.abs(diff), dt * t.speed); t.moving = true; } else { t.shown = target; t.moving = false; }
     const idx = Math.round(t.shown);
-    if (t.moving && idx !== t.lastIdx && tileMeshes[idx]) tileMeshes[idx].userData.pulse = 1;
+    if (t.moving && idx !== t.lastIdx && tiles) tiles.pulse.set(idx, 1);
     t.lastIdx = idx;
     const lo = Math.floor(t.shown), hi = Math.min(N - 1, lo + 1), f = t.shown - lo;
     const A = path[Math.max(0, lo)], B = path[hi];
-    const same = groups.get(Math.round(t.shown)) || [t];
-    const k = same.indexOf(t);
+    const same = groups.get(t.key), k = same.indexOf(t);
     // עד 6 כלים על משבצת: טבעת; יותר: פריסת "חמנייה" שמתפזרת על פני המשבצת ושכנותיה
     const off = same.length <= 1 ? 0 : same.length <= 6 ? 0.75 : Math.min(3.1, 0.42 * Math.sqrt(k + 1) * 1.15);
-    const ang = same.length <= 6 ? (k / Math.max(1, same.length)) * 6.28 : k * 2.39996;
-    t.hop += ((t.moving ? 1 : 0) - t.hop) * Math.min(1, dt * 10);
+    const ang = same.length <= 6 ? (k / same.length) * 6.28 : k * 2.39996;
     const hopY = t.moving ? Math.abs(Math.sin(f * Math.PI)) * .7 : 0;
-    t.group.position.set(A.x + (B.x - A.x) * f + Math.cos(ang) * off, A.y + (B.y - A.y) * f + .3 + hopY, A.z + (B.z - A.z) * f + Math.sin(ang) * off);
-    t.group.rotation.y = Math.atan2(camera.position.x - t.group.position.x, camera.position.z - t.group.position.z);
-    t.flame.scale.set(.7 + Math.sin(time * 14 + id) * .08, 1.5 + Math.sin(time * 11 + id) * .2, .7);
-    const isActive = S && S.turnPlayerId === id && S.phase !== 'lobby' && S.phase !== 'finished';
-    t.group.scale.setScalar(many ? 0.78 : 1);
-    t.label.visible = !many || isActive || leaders.has(id);
-    t.glow.visible = isActive; if (isActive) { t.glow.rotation.z = time * 2; t.glow.scale.setScalar(1 + Math.sin(time * 5) * .1); t.group.position.y += Math.abs(Math.sin(time * 3)) * .12; activeT = t; }
-        leaderPos = Math.max(leaderPos, t.shown);
+    const isActive = !!S && S.turnPlayerId === id && !dim;
+    const g = t.group;
+    g.position.set(A.x + (B.x - A.x) * f + Math.cos(ang) * off, A.y + (B.y - A.y) * f + .3 + hopY, A.z + (B.z - A.z) * f + Math.sin(ang) * off);
+    g.rotation.y = Math.atan2(camera.position.x - g.position.x, camera.position.z - g.position.z);
+    g.scale.setScalar(scale);
+    showLabel(t, !many || isActive || leadersBuf.includes(t));
+    if (isActive) {
+      activeGlow.position.set(g.position.x, g.position.y + .06, g.position.z); activeGlow.scale.setScalar(scale * (1 + Math.sin(time * 5) * .1));
+      g.position.y += Math.abs(Math.sin(time * 3)) * .12; activeT = t;
+    }
+    leaderPos = Math.max(leaderPos, t.shown);
+    if (n < MAX_TOKENS) {
+      g.updateMatrix();
+      tokenParts.body.setMatrixAt(n, g.matrix); tokenParts.drip.setMatrixAt(n, g.matrix); tokenParts.fixed.setMatrixAt(n, g.matrix);
+      _m.makeScale(.7 + Math.sin(time * 14 + id) * .08, 1.5 + Math.sin(time * 11 + id) * .2, .7).setPosition(0, 2, 0).premultiply(g.matrix);
+      tokenParts.flame.setMatrixAt(n, _m);
+      if (t.slot !== n) { t.slot = n; tokenParts.dirty = true; }
+      if (tokenParts.dirty) { tokenParts.body.setColorAt(n, t.col); tokenParts.drip.setColorAt(n, t.drip); }
+      n++;
+    }
   }
-  tileMeshes.forEach((m) => { if (m.userData.pulse > 0) { m.userData.pulse = Math.max(0, m.userData.pulse - dt * 2.5); m.position.y = m.userData.baseY + m.userData.pulse * .45; } });
+  for (const k of ['body', 'drip', 'fixed', 'flame']) { tokenParts[k].count = n; tokenParts[k].instanceMatrix.needsUpdate = true; }
+  if (tokenParts.dirty) { tokenParts.body.instanceColor.needsUpdate = tokenParts.drip.instanceColor.needsUpdate = true; tokenParts.dirty = false; }
+  activeGlow.visible = !!activeT;
+  pulseTiles(dt);
   const chip = $('stepChip');
-  if (activeT && activeT.moving && S && S.phase === 'moving') {
+  if (activeT && activeT.moving && phase === 'moving') {
     const total = Math.round(Math.abs(activeT.target - activeT.moveFrom)), done = Math.min(total, Math.round(Math.abs(activeT.shown - activeT.moveFrom)));
-    chip.innerHTML = `${I('shoe-prints')} ${L(done + ' / ' + total)} ${activeT.target >= activeT.moveFrom ? 'קדימה' : 'אחורה'}`; chip.classList.remove('hidden');
+    setHtml(chip, `${I('shoe-prints')} ${L(done + ' / ' + total)} ${activeT.target >= activeT.moveFrom ? 'קדימה' : 'אחורה'}`); chip.classList.remove('hidden');
   } else chip.classList.add('hidden');
   // נרות במנורה המרכזית לפי ההתקדמות של המוביל
-  const lit = !S || S.phase === 'lobby' ? 9 : Math.min(9, 1 + Math.floor((leaderPos / Math.max(1, N - 1)) * 8));
+  const lit = phase === 'lobby' ? 9 : Math.min(9, 1 + Math.floor((leaderPos / Math.max(1, N - 1)) * 8));
   if (centerDisc) centerDisc.rotation.y = time * .6;
-  itemMeshes.forEach((m) => { m.rotation.y = time * 1.2 + m.userData.ph; m.position.y = m.userData.baseY + 0.12 + Math.sin(time * 2 + m.userData.ph) * 0.1; });
-  flames.forEach((f, i) => { const order = i === 4 ? 0 : (i < 4 ? i + 1 : i); f.visible = order < lit || (S && S.phase === 'finished'); f.scale.y = 1.5 + Math.sin(time * 12 + i) * .25; });
+  if (centerObj) centerObj.rotation.y = Math.PI / 2 - camAng;   // החנוכייה תמיד עם הפנים למצלמה
+  animateItems(time);
+  flames.forEach((f, i) => { const order = i === 4 ? 0 : (i < 4 ? i + 1 : i); f.visible = order < lit || phase === 'finished'; f.scale.y = 1.5 + Math.sin(time * 12 + i) * .25; });
 
   // מצלמה: זום-אין על השחקן בזמן שהוא מתקדם, וזום-אאוט לתצוגת הלוח בין התורות
   const q = S && S.question;
-  const zoomWant = activeT && S && (S.phase === 'moving' || S.phase === 'effect' || (S.phase === 'reveal' && q && q.chosen === q.correct)) ? 1 : 0;
+  const zoomWant = activeT && (phase === 'moving' || phase === 'effect' || (phase === 'reveal' && q && q.chosen === q.correct)) ? 1 : 0;
   zoom += (zoomWant - zoom) * Math.min(1, dt * (zoomWant ? 1.8 : 1.2));
   let wantAng, wantY = geo.H * 0.47, wantR = baseR();
-  if (activeT && S.phase !== 'finished') {
+  if (activeT) {
     const p = activeT.group.position;
     wantAng = Math.atan2(p.z, p.x); wantY = geo.H * 0.25 + p.y * .55; wantR = baseR() * 0.91;
     focus.lerp(p, Math.min(1, dt * 7));
   } else { wantAng = camAng + dt * .12; }
   let d = wantAng - camAng; d = Math.atan2(Math.sin(d), Math.cos(d));
-  camAng += d * Math.min(1, dt * (activeT ? 1.1 + zoom * 3.5 : 1));
+  camAng += activeT ? d * Math.min(1, dt * (1.1 + zoom * 3.5)) : d;
   camTargetY += (wantY - camTargetY) * Math.min(1, dt * 1.5);
-  camR += ((wantR) - camR) * Math.min(1, dt);
+  camR += (wantR - camR) * Math.min(1, dt);
   centerV.set(0, camTargetY - 0.5, 0);
   tgt.copy(centerV).lerp(focus, zoom);
   const hOff = geo.R * 1.1 + 0.5, dist = camR + (17 - camR) * zoom, hgt = hOff + (8 - hOff) * zoom;
   camera.position.set(tgt.x + Math.cos(camAng) * dist, tgt.y + hgt, tgt.z + Math.sin(camAng) * dist);
   camera.lookAt(tgt);
-  const wantView = S && ['question', 'reveal'].includes(S.phase) ? innerHeight * 0.1 : 0;
+  const wantView = ['question', 'reveal'].includes(phase) ? innerHeight * 0.1 : 0;
   viewY += (wantView - viewY) * Math.min(1, dt * 3);
   camera.setViewOffset(innerWidth, innerHeight, 0, viewY, innerWidth, innerHeight);
 
   updateDice(now);
-  if (rollAnim && now - rollAnim.t0 > 3300) dice.visible = false;
   spark.rotation.y += dt * .02;
-  tickTimer();
-  frameRoulette();
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 
 // ======================= עזרים =======================
@@ -629,7 +782,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 function confetti() {
   const em = ['star', 'menorah', 'cookie', 'fire-flame-curved', 'trophy', 'gift'], col = ['#ffd23f', '#5dffa0', '#6f9bff', '#ff7b7b', '#ff9d00', '#d98bff'];
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < [70, 40, 24, 14][level]; i++) {
     const e = document.createElement('div'); e.className = 'confetti'; e.innerHTML = I(em[i % em.length]); e.style.color = col[i % col.length];
     e.style.left = Math.random() * 100 + 'vw'; e.style.animationDuration = 3 + Math.random() * 4 + 's'; e.style.animationDelay = Math.random() * 2 + 's';
     e.style.fontSize = 2 + Math.random() * 4 + 'vh'; document.body.appendChild(e); setTimeout(() => e.remove(), 9500);
@@ -644,7 +797,7 @@ function startAutoRestart() {
 function stopAutoRestart() { if (autoT) { clearInterval(autoT); autoT = null; } $('againHint').textContent = ''; }
 
 $('startBtn').onclick = () => sendWs({ t: 'start' });
-const togglePause = () => { if (S && canControl) sendWs({ t: S.onHold ? 'resume' : 'pause' }); };
+const togglePause = () => { if (S && S.phase !== 'lobby' && canControl) sendWs({ t: S.onHold ? 'resume' : 'pause' }); };
 $('pauseBtn').onclick = togglePause;
 $('resumeBtn').onclick = () => sendWs({ t: 'resume' });
 
@@ -658,7 +811,7 @@ function guideHtml(s) {
   const card = (icon, title, lines, cls = '') => `<div class="g-card ${cls}"><div class="g-ic">${I(icon)}</div><div><h2>${title}</h2>${lines.map((l) => `<p>${l}</p>`).join('')}</div></div>`;
   return [
     card('flag-checkered', 'המטרה', ['להגיע <b>ראשונים</b> למשבצת הסיום.', 'מי שמגיע ראשון – מנצח!']),
-    card('qrcode', 'מצטרפים', ['סורקים את הקוד במצלמת הטלפון.', 'לחיצה על השם למעלה בטלפון – משנה אותו.']),
+    card('qrcode', 'מצטרפים', ['סורקים את הקוד במצלמת הטלפון.', 'לחיצה על השם למעלה בטלפון – משנה אותו (לפני שהמשחק מתחיל).']),
     card('dice', 'תור', ['הקוביות נזרקות לבד.', 'עונים על שאלה בטלפון – יש <b>30 שניות</b>.', '<b>נכון</b> – מתקדמים לפי הקוביות. <b>טעות</b> – נשארים במקום.']),
     card('mobile-screen', 'מה עושים בטלפון', ['כשהתור שלכם – בוחרים תשובה.', 'כשמישהו מבקש עזרה – מצביעים.', 'מקבלים הודעה על הפתעות ומלכודות.']),
     card('life-ring', 'גלגלי הצלה', [`${I('users')} <b>שאל את הקהל</b> – כולם מצביעים, ורואים מה בחרו.`, `${I('scissors')} <b>50:50</b> – שתי תשובות לא נכונות נעלמות.`, `${I('shuffle')} <b>החלף שאלה</b> – מקבלים שאלה אחרת.`, 'בהתחלה יש אחד מכל סוג.'], 'g-good'),
@@ -692,32 +845,43 @@ const closeConfirm = () => $('confirmLobby').classList.add('hidden');
 $('menuBtn').onclick = openConfirm;
 $('lobbyNo').onclick = closeConfirm;
 $('lobbyYes').onclick = () => { closeConfirm(); sendWs({ t: 'lobby' }); };
+// אחרי לחיצת עכבר הכפתור לא נשאר בפוקוס, כדי ש-Enter ימשיך להפעיל את פעולת המסך
+addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button'); if (b && e.detail > 0) b.blur(); });
 addEventListener('keydown', (e) => {
-  if (guideOpen()) { if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'h' || e.key === 'H' || e.key === '?') { e.preventDefault(); closeGuide(); } return; }
-  if (e.key === 'h' || e.key === 'H' || e.key === '?') { openGuide(); return; }
-  if (S && S.onHold && (e.key === 'Enter' || e.key === 'p' || e.key === 'P' || e.key === 'פ')) { sendWs({ t: 'resume' }); return; }
-  if ((e.key === 'p' || e.key === 'P' || e.key === 'פ') && S && !S.onHold) { togglePause(); return; }
+  // לפי מיקום המקש (e.code), כך שהקיצורים עובדים גם כשהמקלדת בעברית
+  const isKey = (letter) => e.code === 'Key' + letter || (e.key || '').toUpperCase() === letter;
+  const isHelp = isKey('H') || e.key === '?', isBack = e.key === 'Escape' || e.key === 'Backspace';
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (guideOpen()) { if (isBack || e.key === 'Enter' || isHelp) { e.preventDefault(); closeGuide(); } return; }
+  // בשלט טלוויזיה עוברים בין כפתורים עם החצים: אישור על כפתור מסומן מפעיל רק אותו (ולא גם "התחלת משחק")
+  if (e.key === 'Enter' && document.activeElement && document.activeElement.tagName === 'BUTTON') return;
   if (confirmOpen()) {
     if (e.key === 'Enter') { closeConfirm(); sendWs({ t: 'lobby' }); }
-    else if (e.key === 'Escape' || e.key === 'Backspace') closeConfirm();
+    else if (isBack) closeConfirm();
     return;
   }
-  if ((e.key === 'Escape' || e.key === 'm' || e.key === 'M') && S && S.phase !== 'lobby') { openConfirm(); return; }
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S && S.phase === 'lobby' && S.themes && canControl) {
+  if (isHelp) { openGuide(); return; }
+  if (isKey('P') || (e.key === 'Enter' && S && S.onHold)) { togglePause(); return; }
+  if ((e.key === 'Escape' || isKey('M')) && S && S.phase !== 'lobby') { openConfirm(); return; }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && S && S.phase === 'lobby' && S.themes && canControl && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) {
     const ids = S.themes.map((t) => t.id), i = ids.indexOf(S.theme.id);
     const n = (i + (e.key === 'ArrowLeft' ? 1 : -1) + ids.length) % ids.length;   // RTL: שמאלה = הבא
     sendWs({ t: 'theme', id: ids[n] }); return;
   }
   if (e.key === 'Enter' && S) { if (S.phase === 'lobby') sendWs({ t: 'start' }); else if (S.phase === 'finished') sendWs({ t: 'restart' }); }
-  if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+  if (isKey('F')) document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
 });
 
-fetch('/api/join-info').then((r) => r.json()).then((j) => {
-  joinInfo = j; $('qrBig').innerHTML = j.svg; $('miniQrImg').innerHTML = j.svg; $('joinUrl').textContent = j.url;
-  if (S) renderHud(S);
-});
+// קוד ה-QR: אם השרת עוד לא מוכן (למשל בזמן פריסה) – מנסים שוב, אחרת אי אפשר להצטרף עד רענון ידני
+function loadJoinInfo() {
+  fetch('/api/join-info').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then((j) => {
+    joinInfo = j; $('qrBig').innerHTML = j.svg; $('miniQrImg').innerHTML = j.svg; $('joinUrl').textContent = j.url;
+    if (S) renderHud(S);
+  }).catch(() => setTimeout(loadJoinInfo, 3000));
+}
+loadJoinInfo();
 
-document.fonts.load('900 1em "Font Awesome 7 Free"').then(() => { fontsOk = true; if (S) { boardId = null; onState(S); } });
-connect();
+// הלוח מצויר עם אייקונים, לכן מחכים לגופן לפני החיבור (עד 3 שניות) – כך הלוח נבנה פעם אחת ולא פעמיים
+Promise.race([document.fonts.load('900 1em "Font Awesome 7 Free"', faChar('fa-gift') || undefined).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]).then(connect);
 requestAnimationFrame(frame);
-window.__tv = { get S() { return S; }, tokens, camera, scene };
+window.__tv = { get S() { return S; }, get level() { return level; }, tokens, camera, scene };

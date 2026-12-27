@@ -31,56 +31,50 @@
   const fp = fingerprint();
 
   // ---------- צלילים ----------
-  let ac = null;
-  function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { /* */ } } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
-  addEventListener('pointerdown', audio, { passive: true });
-  function tone(freq, start, dur, type = 'sine', vol = .25) {
-    const a = audio(); if (!a) return;
-    const o = a.createOscillator(), g = a.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, a.currentTime + start);
-    g.gain.setValueAtTime(0.0001, a.currentTime + start);
-    g.gain.exponentialRampToValueAtTime(vol, a.currentTime + start + .03);
-    g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + start + dur);
-    o.connect(g); g.connect(a.destination); o.start(a.currentTime + start); o.stop(a.currentTime + start + dur + .05);
-  }
-  const sadSound = () => { [392, 349, 311, 233].forEach((f, i) => tone(f, i * .28, .4, 'sawtooth', .22)); tone(110, 1.1, .9, 'sawtooth', .2); };
-  const happySound = () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .1, .25, 'triangle', .22));
-  const myTurnSound = () => { tone(660, 0, .15, 'triangle'); tone(880, .15, .25, 'triangle'); };
+  const snd = window.HMSound;   // public/sound.js
   const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* */ } };
 
   // ---------- חיבור ----------
   let ws, S = null, you = null, myVote = null, offset = 0, joined = false, wantJoin = false, peekInfo = null, retry = 0;
-  let reconnectT = null, pickingTarget = false, lastPhaseKey = '', myNameLocal = store('hm_name') || '';
+  let turnT = null, lastTick = 0, lastMsg = 0, reconnectT = null, pickingTarget = false, lastPhaseKey = '', myNameLocal = store('hm_name') || '';
   const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
-  const join = () => { joined = true; send({ t: 'hello', role: 'player', deviceId, fp, name: myNameLocal || undefined }); };
+  const session = (v) => { try { if (v === undefined) return sessionStorage.getItem('hm_in'); sessionStorage.setItem('hm_in', v); } catch { /* */ } return null; };
+  const join = () => { joined = true; session('1'); send({ t: 'hello', role: 'player', deviceId, fp, name: myNameLocal || undefined }); };
 
   function connect() {
-    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    clearTimeout(reconnectT);
+    const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     ws.onopen = () => {
+      if (sock !== ws) return sock.close();
       $('conn').classList.remove('off'); retry = 0;
       if (joined) join();                // חיבור מחדש באותו דף – ממשיכים אוטומטית
       else send({ t: 'peek', deviceId });
     };
-    ws.onclose = () => { $('conn').classList.add('off'); clearTimeout(reconnectT); reconnectT = setTimeout(connect, Math.min(4000, 700 + retry++ * 500)); };
+    ws.onclose = () => { if (sock !== ws) return; $('conn').classList.add('off'); clearTimeout(reconnectT); reconnectT = setTimeout(connect, Math.min(4000, 700 + retry++ * 500)); };
     ws.onmessage = (e) => {
+      if (sock !== ws) return;           // חיבור ישן שהוחלף
+      lastMsg = Date.now();
       const m = JSON.parse(e.data);
       if (m.t === 'peek') return onPeek(m);
       if (m.t === 'init') { you = m.you; return; }
       if (m.t === 'state') { you = m.you ?? you; myVote = m.myVote ?? null; onState(m.s); return; }
       if (m.t === 'toast') return toast(m.text);
-      if (m.t === 'error') { joined = false; $('app').innerHTML = `<div class="center"><h2>${I('face-frown')}</h2><p>${esc(m.text)}</p></div>`; return; }
+      if (m.t === 'error') { joined = false; $('app').__h = null; $('app').innerHTML = `<div class="center"><h2>${I('face-frown')}</h2><p>${esc(m.text)}</p></div>`; return; }
       if (m.t === 'alert') return onAlert(m);
     };
   }
 
   function onPeek(m) {
+    if (joined) return;                  // רק תשובה לבדיקת חיבור
     peekInfo = m;
+    if (m.inGame && m.known && session() === '1') return join();   // רענון בטעות באמצע משחק – חוזרים ישר פנימה
     if (m.inGame) return renderWelcome();   // משחק בעיצומו – נותנים לבחור להמשיך
     join();
   }
 
   function renderWelcome() {
     const m = peekInfo;
+    $('app').__h = null;
     $('app').innerHTML = m.known
       ? `<div class="center"><div style="font-size:64px">${I('menorah')}</div><h2>ברוך שובך, ${esc(m.name)}!</h2>
          <p class="muted">המשחק עדיין נמשך. אתה/את במשבצת ${L(m.pos)}.</p>
@@ -88,16 +82,16 @@
       : `<div class="center"><div style="font-size:64px">${I('menorah')}</div><h2>משחק כבר מתקיים</h2>
          <p class="muted">אפשר להצטרף כשחקן חדש – תתחילו מתחילת הלוח.</p>
          <button class="btn gold" id="goBtn">הצטרפות למשחק</button></div>`;
-    $('goBtn').onclick = () => { audio(); join(); };
+    $('goBtn').onclick = () => { snd.unlock(); join(); };
   }
 
   // ---------- התראות ----------
   let toastT;
   function toast(text, ms = 2800, icon) { const t = $('toast'); t.innerHTML = (icon ? I(icon) + ' ' : '') + esc(text); t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
   function onAlert(m) {
-    if (m.kind === 'skip') { sadSound(); buzz([300, 100, 300, 100, 500]); toast(m.text, 5000, 'skull-crossbones'); }
-    else if (m.kind === 'surprise') { happySound(); buzz([100, 50, 100]); toast(m.text, 3500, 'gift'); }
-    else if (m.kind === 'trap') { sadSound(); buzz([200, 80, 200]); toast(m.text, 4000, 'skull-crossbones'); }
+    if (m.kind === 'skip') { snd.play('skip'); buzz([300, 100, 300, 100, 500]); toast(m.text, 5000, 'skull-crossbones'); }
+    else if (m.kind === 'surprise') { snd.play('surprise'); buzz([100, 50, 100]); toast(m.text, 3500, 'gift'); }
+    else if (m.kind === 'trap') { snd.play('trap'); buzz([200, 80, 200]); toast(m.text, 4000, 'skull-crossbones'); }
   }
 
   // ---------- מצב ----------
@@ -108,8 +102,28 @@
     if (me) { $('nameTxt').textContent = me.name; $('dot').style.background = me.color; store('hm_name', me.name); myNameLocal = me.name; }
     const key = s.phase + ':' + s.turnPlayerId + ':' + (s.question ? s.question.id : '') + ':' + s.rollId;
     if (key !== lastPhaseKey) { pickingTarget = false; lastPhaseKey = key; }
-    if (me && s.turnPlayerId === you && s.phase === 'rolling' && (!prev || prev.rollId !== s.rollId)) { myTurnSound(); buzz(250); }
+    if (me && s.turnPlayerId === you && s.phase === 'rolling' && (!prev || prev.rollId !== s.rollId)) buzz(250);
+    if (me && prev) stateSounds(prev, s);
     render();
+  }
+
+  // צלילים לפי מה שהשתנה. כל טלפון משמיע בעיקר את האירועים של בעליו, כדי שחדר עם הרבה טלפונים לא יהפוך לרעש
+  function stateSounds(p, s) {
+    const mine = s.turnPlayerId === you, enter = (ph) => s.phase === ph && p.phase !== ph;
+    if (p.phase === 'lobby' && s.phase === 'rolling') snd.play('start', s.theme && s.theme.id);
+    if (mine && s.phase === 'rolling' && p.rollId !== s.rollId) { clearTimeout(turnT); turnT = setTimeout(() => snd.play('turn'), snd.remaining() * 1000 + 30); }
+    if (enter('finished')) return snd.play(s.winnerId === you ? 'win' : 'end');
+    const q = s.question, pq = p.question;
+    if (enter('reveal') && q) {
+      if (mine) snd.play(q.chosen === q.correct ? 'correct' : 'wrong');
+      else if (myVote !== null) snd.play(myVote === q.correct ? 'collect' : 'tap');
+    }
+    if (!mine && s.phase === 'question' && q && q.audience.state === 'open' && !(pq && pq.audience.state === 'open')) { snd.play('vote'); buzz(120); }
+    if (mine && enter('effect') && s.effect && s.effect.type === 'collect') snd.play('collect');
+    if (mine && enter('moving')) {
+      const a = p.players.find((x) => x.id === you), b = s.players.find((x) => x.id === you);
+      if (a && b && a.pos !== b.pos) snd.play('steps', b.pos - a.pos);
+    }
   }
 
   function render() {
@@ -119,6 +133,9 @@
     if (!me) return;
     const mine = s.turnPlayerId === you;
     const cur = s.players.find((p) => p.id === s.turnPlayerId);
+    armGuard(s);
+    $('nameBtn').disabled = inGame();   // שם משנים רק לפני המשחק או אחריו
+    if (inGame()) $('nameDlg').classList.add('hidden');
     let h = '';
     const banner = s.banner ? `<div class="bn ${s.banner.kind}">${esc(s.banner.text)}</div>` : '';
 
@@ -140,7 +157,9 @@
     } else {
       h = banner + statusBox(me, mine, cur) + body(me, mine, cur) + `<div class="muted" style="text-align:center">${s.players.length > 8 ? 'מקום ' + L((1 + s.players.filter((p) => p.pos > me.pos).length) + '/' + s.players.length) + ' · ' : ''}משבצת ${L(me.pos + '/' + (s.board.len - 1))} · ${I('users')} ${L(me.lifelines.audience)} ${I('scissors')} ${L(me.lifelines.fifty)} ${I('shuffle')} ${L(me.lifelines.swap || 0)} · ${I('fire-flame-curved')} אלמנטים ${L(me.elements + '/' + s.elementsNeeded)}${me.freePass ? ' · ' + I('ticket') + ' פטור בתור הבא' : ''}${me.skip ? ' · ' + I('forward-step') + ' מדלגים עליך' : ''}${me.slow ? ' · ' + I('hourglass-half') + ' מעוכב/ת – חצי מהקוביות' : ''}${s.dir === -1 ? ' · ' + I('repeat') + ' כיוון הפוך' : ''}</div>`;
     }
-    app.innerHTML = h;
+    // מציירים מחדש רק כשמשהו השתנה: אחרת עדכון שמגיע באמצע נגיעה "בולע" את הלחיצה, ורשימה נגללת קופצת להתחלה
+    if (app.__h === h && app.firstChild) return;
+    app.innerHTML = h; app.__h = h;
     wire();
   }
 
@@ -206,20 +225,35 @@
     </div><div class="timer"><div id="tbar"></div></div>`;
   }
 
+  // הגנה מלחיצה בטעות: כפתור שהופיע ממש עכשיו מתחת לאצבע לא מגיב. לחיצה נספרת רק אם
+  // האצבע ירדה על המסך לפחות חצי שנייה אחרי שהכפתורים האלה הופיעו.
+  const GUARD_MS = 500;
+  let guardKey = '', armedAt = 0, downAt = 0;
+  addEventListener('pointerdown', () => { downAt = Date.now(); }, { passive: true, capture: true });
+  const deliberate = () => downAt >= armedAt;
+  function armGuard(s) {
+    const q = s.question, mine = s.turnPlayerId === you;
+    const k = [s.phase, mine, s.rollId, q ? q.id + q.audience.state : '', pickingTarget, !!s.onHold].join('|');
+    if (k !== guardKey) { guardKey = k; armedAt = Date.now() + GUARD_MS; }
+  }
+  const inGame = () => !!S && joined && !['lobby', 'finished'].includes(S.phase);
+
   function wire() {
     const b = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
-    b('backBtn', () => { pickingTarget = false; render(); });
+    b('backBtn', () => { if (!deliberate()) return; pickingTarget = false; render(); });
     document.querySelectorAll('.opt[data-i]').forEach((e) => e.onclick = () => {
-      const i = +e.dataset.i;
+      if (!deliberate()) return;
+      const i = +e.dataset.i; snd.play('tap');
       if (S.turnPlayerId === you) send({ t: 'answer', i }); else { myVote = i; send({ t: 'vote', i }); render(); }
       buzz(30);
     });
-    document.querySelectorAll('[data-ll]').forEach((e) => e.onclick = () => send({ t: 'lifeline', type: e.dataset.ll }));
+    document.querySelectorAll('[data-ll]').forEach((e) => e.onclick = () => { if (deliberate()) send({ t: 'lifeline', type: e.dataset.ll }); });
     document.querySelectorAll('[data-sp]').forEach((e) => e.onclick = () => {
+      if (!deliberate()) return;
       const n = +e.dataset.sp;
       if (n === 1) { pickingTarget = true; render(); } else send({ t: 'surprise', opt: n });
     });
-    document.querySelectorAll('[data-target]').forEach((e) => e.onclick = () => send({ t: 'surprise', opt: 1, target: +e.dataset.target }));
+    document.querySelectorAll('[data-target]').forEach((e) => e.onclick = () => { if (deliberate()) send({ t: 'surprise', opt: 1, target: +e.dataset.target }); });
   }
 
   // טיימר
@@ -229,10 +263,32 @@
     if (S.phase === 'question' && S.question) {
       const a = S.question.audience;
       if (a.state === 'open') frac = Math.max(0, a.endsAt - now) / 15000;
-      else if (S.question.deadline) frac = Math.max(0, S.question.deadline - now) / 30000;
+      else if (S.question.deadline) {
+        frac = Math.max(0, S.question.deadline - now) / 30000;
+        const left = Math.ceil((S.question.deadline - now) / 1000);   // 5 השניות האחרונות – תקתוק, רק למי שעונה
+        if (S.turnPlayerId === you && !S.onHold && left >= 1 && left <= 5 && left !== lastTick) snd.play('tick', left);
+        lastTick = left;
+      }
     } else if (S.phase === 'choose' && S.choice) frac = Math.max(0, S.choice.deadline - now) / 25000;
     bar.style.transform = `scaleX(${Math.min(1, frac)})`;
   }, 250);
+
+  // ---------- השתקה ----------
+  const sb = $('soundBtn');
+  function drawSound() {
+    sb.innerHTML = I(snd.muted ? 'volume-xmark' : snd.ready ? 'volume-high' : 'volume-low');
+    sb.classList.toggle('wait', !snd.muted && !snd.ready);   // הדפדפן ממתין לנגיעה ראשונה במסך
+    sb.setAttribute('aria-label', snd.muted ? 'הפעלת צלילים' : 'השתקת צלילים');
+  }
+  let readyAtPress = false, muteAsk = 0;
+  sb.addEventListener('pointerdown', () => { readyAtPress = snd.ready; });
+  sb.onclick = () => {
+    if (!snd.muted && !readyAtPress) { setTimeout(() => snd.play('collect'), 150); return; }   // נגיעה ראשונה רק מפעילה את הצליל
+    // באמצע משחק השתקה דורשת לחיצה שנייה, כדי שנגיעה מקרית לא תשתיק את התראת התור
+    if (!snd.muted && inGame() && Date.now() - muteAsk > 3000) { muteAsk = Date.now(); return toast('לחצו שוב כדי להשתיק', 2500, 'volume-xmark'); }
+    snd.setMuted(!snd.muted); if (!snd.muted) snd.play('collect');
+  };
+  snd.onChange(drawSound); drawSound();
 
   // ---------- שינוי שם ----------
   $('nameBtn').onclick = () => {
@@ -248,9 +304,57 @@
     $('nameDlg').classList.add('hidden');
   };
 
+  // ---------- יציאה בטעות ----------
+  // כפתור/מחוות "חזרה" פותחים שאלת אישור במקום לצאת. הדפדפן מכבד את זה רק אחרי נגיעה בדף, ולכן מתקינים בנגיעה.
+  let trapped = false, leaving = false;
+  function setTrap() { if (trapped || leaving || !joined) return; trapped = true; history.pushState({ hm: 1 }, ''); }
+  ['touchend', 'click'].forEach((e) => addEventListener(e, setTrap, { passive: true }));
+  addEventListener('popstate', () => {
+    if (leaving || !trapped) return;
+    trapped = false;
+    if (inGame()) $('leaveDlg').classList.remove('hidden');
+    else { leaving = true; history.back(); setTimeout(() => { leaving = false; }, 1000); }   // בלובי/בסוף אין מה לאבד
+  });
+  $('leaveNo').onclick = () => $('leaveDlg').classList.add('hidden');   // הלחיצה עצמה מתקינה מחדש את ההגנה
+  $('leaveYes').onclick = (e) => {
+    e.stopPropagation(); leaving = true; session('0'); $('leaveDlg').classList.add('hidden');
+    if (trapped) { trapped = false; history.go(-2); } else history.back();
+    // אין דף קודם (נפתח מסריקת QR): מתנתקים ומציגים מסך חזרה
+    setTimeout(() => { if (document.hidden) return; leaving = false; joined = false; S = null; you = null; ws.close(); }, 600);
+  };
+  // רענון או סגירת הלשונית באמצע משחק: שאלת אישור של הדפדפן (נתמך באנדרואיד; באייפון Safari מתעלם)
+  addEventListener('beforeunload', (e) => { if (inGame() && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+  addEventListener('contextmenu', (e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+
+  // ---------- המסך נשאר דולק בזמן המשחק ----------
+  // הדפדפן משחרר את הנעילה לבד כשעוברים לאפליקציה אחרת, ולכן מבקשים שוב בכל חזרה, נגיעה ובדיקה תקופתית.
+  // בלובי/בסוף/בהמתנה לחיבור: עד 10 דקות בלי נגיעה, כדי שטלפון שנשכח לא ירוקן את הסוללה.
+  const IDLE_MS = 10 * 60000;
+  let wake = null, wakeBusy = false, activeAt = Date.now();
+  async function keepAwake() {
+    if (!('wakeLock' in navigator)) return;
+    const playing = S && !S.onHold && !['lobby', 'finished', 'paused'].includes(S.phase);
+    if (playing) activeAt = Date.now();
+    const want = joined && !!S && !document.hidden && ws && ws.readyState === 1 && Date.now() - activeAt < IDLE_MS;
+    if (!want) { if (wake) { const w = wake; wake = null; w.release().catch(() => {}); } return; }
+    if (wake || wakeBusy) return;
+    wakeBusy = true;
+    try { const w = await navigator.wakeLock.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); }
+    catch { /* חיסכון בסוללה או דפדפן שדורש נגיעה – ננסה שוב */ }
+    wakeBusy = false;
+  }
+  ['touchend', 'click'].forEach((e) => addEventListener(e, () => { activeAt = Date.now(); keepAwake(); }, { passive: true }));
+  document.addEventListener('visibilitychange', keepAwake);
+  setInterval(keepAwake, 3000);
+
   // חזרה לדף אחרי מעבר לאפליקציה אחרת/נעילת מסך
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (!ws || ws.readyState > 1)) { clearTimeout(reconnectT); connect(); }
+    if (document.hidden) return;
+    if (!ws || ws.readyState > 1) return connect();
+    // אחרי נעילת מסך החיבור עלול להיראות פתוח ולהיות מת: בודקים, ואם אין תשובה תוך 2.5 שניות – מתחברים מחדש
+    const sock = ws, t0 = Date.now();
+    send({ t: 'peek', deviceId });
+    setTimeout(() => { if (sock === ws && lastMsg < t0) { $('conn').classList.add('off'); connect(); sock.close(); } }, 2500);
   });
   connect();
 })();

@@ -64,6 +64,7 @@ async function waitFor(fn, label, ms = 25000) { const t0 = Date.now(); while (Da
   console.log(`PASS: 49 simultaneous votes counted in ${Date.now() - t0}ms`, counts.join('/'));
 
   // כל 51 המכשירים קיבלו מצב עדכני, ובזמן סביר
+  game.board.types = game.board.types.map((t) => (t === 'trap' || t === 'surprise' ? 'normal' : t));   // בלי שאלת אתגר מקרית לשחקן שמתנתק
   cur.send({ t: 'answer', i: game.q.correct });
   await waitFor(() => tv.s.phase === 'reveal', 'reveal');
   await sleep(300);

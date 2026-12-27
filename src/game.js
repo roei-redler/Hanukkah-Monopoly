@@ -48,6 +48,7 @@ const T = {
   REVEAL: 3800,
   STEP: 420,
   AFTER_MOVE: 700,
+  MAX_MOVE: 5040,        // תנועה ארוכה (החלפת מקומות) לא נמשכת יותר מ-12 צעדים; המסך מזיז את הכלי מהר יותר
   EFFECT: 3600,
   ROULETTE_SPIN: 4600,   // הרולטה: מתחילה לאט, מאיצה ונעצרת בבת אחת
   ROULETTE: 6200         // סיבוב + הצגת המלכודת שנבחרה
@@ -60,6 +61,7 @@ function shuffle(a) {
   for (let i = r.length - 1; i > 0; i--) { const j = rnd(i + 1); [r[i], r[j]] = [r[j], r[i]]; }
   return r;
 }
+const moveMs = (dist) => Math.min(T.MAX_MOVE, dist * T.STEP);
 const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f<>\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16);
 
 // אורך הלוח תלוי במספר השחקנים כדי שהמשחק יימשך בערך GAME_MINUTES דקות
@@ -157,6 +159,7 @@ class Game {
       this.theme = THEMES[s.theme] ? s.theme : DEFAULT_THEME;
       this.startedAt = s.startedAt || Date.now();
       this.phase = 'paused';
+      this.resumeTurn = true;        // ממשיכים עם השחקן שתורו היה, ולא עם הבא אחריו
       console.log(`[game] שוחזר משחק #${open.id} עם ${this.players.length} שחקנים`);
     }
   }
@@ -223,7 +226,7 @@ class Game {
       this.players.push(p);   // נוסף מיד (בלי await) – כך שני חיבורים מאותו מכשיר לא יוצרים כפילות
       if (!given) this.db.getPlayer(deviceId).then((stored) => { if (stored && stored.name && /^שחקן \d+$/.test(p.name)) { p.name = cleanName(stored.name) || p.name; this.changed(); } });
     }
-    if (this.phase === 'paused') this.beginTurn();
+    if (this.phase === 'paused') { const keep = !!this.resumeTurn; this.resumeTurn = false; this.beginTurn(keep); }
     this.changed();
     return { player: p };
   }
@@ -282,7 +285,7 @@ class Game {
       break;
     }
     const p = this.current;
-    if (!p || !p.connected) { this.phase = 'paused'; this.say('ממתינים לשחקנים שיתחברו…'); this.changed(); return; }
+    if (!p || !p.connected) { this.phase = 'paused'; this.say('ממתינים לשחקנים שיתחברו…'); this.persist(); this.changed(); return; }
 
     this.dice = [1 + rnd(6), 1 + rnd(6)];
     this.rollId++;
@@ -297,8 +300,8 @@ class Game {
     if (!this.gameId) return;
     this.db.saveGame(this.gameId, {
       board: { len: this.board.len, types: this.board.types, items: this.board.items },
-      players: this.players.map(({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong }) =>
-        ({ deviceId, name, color, pos, skip, lifelines, freePass, elements, collected, correct, wrong })),
+      players: this.players.map(({ deviceId, name, color, pos, skip, slow, lifelines, freePass, elements, collected, correct, wrong }) =>
+        ({ deviceId, name, color, pos, skip, slow: !!slow, lifelines, freePass, elements, collected, correct, wrong })),
       turn: this.turn, used: [...this.used], dir: this.dir, startedAt: this.startedAt, theme: this.theme
     });
   }
@@ -307,8 +310,8 @@ class Game {
     const cp = this.current;
     if (cp.freePass && !opts.challenge) {
       cp.freePass = false;
-      const steps = this.dice[0] + this.dice[1];
-      this.effect = { type: 'surprise', icon: 'fa-ticket', text: `${cp.name} פטור/ה משאלה בתור הזה – מתקדם/ת ${steps} משבצות!` };
+      const steps = this.dice[0] + this.dice[1], real = cp.slow ? Math.ceil(steps / 2) : steps;
+      this.effect = { type: 'surprise', icon: 'fa-ticket', text: `${cp.name} פטור/ה משאלה בתור הזה – מתקדם/ת ${real} משבצות${cp.slow ? ' (חצי – מעוכב/ת)' : ''}!` };
       this.phase = 'effect';
       this.say(this.effect.text, 'good');
       this.changed();
@@ -440,7 +443,7 @@ class Game {
         if (ok) return this.endTurn();
         const dist = this.moveTo(p, p.pos - 4);
         this.phase = 'moving'; this.changed();
-        this.setTimer('move', dist * T.STEP + T.AFTER_MOVE, () => this.endTurn());
+        this.setTimer('move', moveMs(dist) + T.AFTER_MOVE, () => this.endTurn());
       });
     }
     this.setTimer('reveal', T.REVEAL, () => (ok ? this.moveBy(steps) : this.endTurn()));
@@ -458,7 +461,7 @@ class Game {
     const dist = this.moveTo(p, p.pos + steps);
     this.phase = 'moving';
     this.changed();
-    this.setTimer('move', dist * T.STEP + T.AFTER_MOVE, () => this.landed());
+    this.setTimer('move', moveMs(dist) + T.AFTER_MOVE, () => this.landed());
   }
 
   landed() {
@@ -551,7 +554,7 @@ class Game {
       const dist = fx.apply();
       this.phase = 'moving';
       this.changed();
-      this.setTimer('move', dist * T.STEP + (dist ? T.AFTER_MOVE : 300), () => {
+      this.setTimer('move', moveMs(dist) + (dist ? T.AFTER_MOVE : 300), () => {
         if (p.pos >= this.len - 1) return this.finish(p);
         this.endTurn();
       });
@@ -623,8 +626,7 @@ class Game {
   }
 
   endTurn() {
-    this.clearAll();
-    this.persist();
+    this.clearAll();   // השמירה למסד נעשית ב-beginTurn (שתי שמירות במקביל עלולות להגיע בסדר הפוך)
     this.beginTurn();
   }
 
@@ -669,8 +671,10 @@ class Game {
   }
 
   restart(byPlayerId) {
-    this.hold = false; this.holdAt = null;
+    // רק בסוף משחק: מסך שני/ישן שהטיימר האוטומטי שלו מתעכב לא יכול למחוק משחק חדש שכבר התחיל
+    if (this.phase !== 'finished') return;
     if (byPlayerId && byPlayerId !== this.hostId) return;
+    this.hold = false; this.holdAt = null;
     this.clearAll();
     this.players = this.players.filter((p) => p.connected);
     this.players.forEach(resetPlayer);
@@ -704,7 +708,7 @@ class Game {
         id: q.id, text: q.text, options: q.options, hidden: q.hidden,
         deadline: q.deadline, revealed: q.revealed, chosen: q.chosen,
         correct: q.revealed ? q.correct : null,
-        used: q.used,
+        used: q.used, challenge: !!q.challenge,
         audience: {
           state: a.state, endsAt: a.endsAt, counts: a.counts,
           voted: Object.keys(a.votes).length, eligible: voters.length

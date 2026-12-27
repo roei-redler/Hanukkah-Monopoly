@@ -13,6 +13,7 @@
 <header id="bar">
   <span id="dot"></span>
   <button id="nameBtn" type="button"><span id="nameTxt">…</span> <i class="fa-solid fa-pen"></i></button>
+  <button id="soundBtn" type="button"></button>
   <span id="conn" class="off"><i class="fa-solid fa-circle"></i></span>
 </header>
 <main id="app"><div class="center"><div class="spin"><i class="fa-solid fa-menorah"></i></div><p>מתחבר…</p></div></main>
@@ -24,6 +25,11 @@
     <div class="row"><button type="submit" class="btn gold">שמירה</button><button type="button" id="nameCancel" class="btn">ביטול</button></div>
   </form>
 </div>
+<div id="leaveDlg" class="hidden" role="dialog" aria-modal="true">
+  <div class="box"><h2>לצאת מהמשחק?</h2><p>המשחק עדיין נמשך. אפשר לחזור אחר כך לאותו מקום בסריקת הקוד.</p>
+    <button type="button" id="leaveNo" class="btn gold">להישאר במשחק</button><button type="button" id="leaveYes" class="btn">יציאה</button></div>
+</div>
+<script src="/sound.js"></script>
 <script src="/play.js"></script>
 </body>
 </html>
