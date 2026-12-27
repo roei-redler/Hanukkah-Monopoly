@@ -3,5 +3,6 @@ module.exports = {
   hanukkah: require('./questions/hanukkah'),
   purim: require('./questions/purim'),
   pesach: require('./questions/pesach'),
-  tubishvat: require('./questions/tubishvat')
+  tubishvat: require('./questions/tubishvat'),
+  trivia: require('./questions/trivia')   // כולל תחום ודרגת קושי לכל שאלה
 };

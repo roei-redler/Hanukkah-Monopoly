@@ -210,7 +210,7 @@
     const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;
     const canAnswer = mine && s.phase === 'question' && a.state !== 'open';
     const canVote = !mine && s.phase === 'question' && a.state === 'open' && myVote === null;
-    let h = `<div class="timer"><div id="tbar"></div></div><div class="q">${esc(q.text)}</div>`;
+    let h = `<div class="timer"><div id="tbar"></div></div>${q.category ? `<div class="qmeta">${esc(q.category)} · <b class="lv${+q.level}">${esc(q.levelName)}</b></div>` : ''}<div class="q">${esc(q.text)}</div>`;
     if (!mine && a.state === 'open') h += `<div class="bn">${I('users')} ${esc(cur.name)} ביקש/ה עזרה – ${myVote === null ? 'מה לדעתך התשובה הנכונה?' : 'ההצבעה שלך נקלטה ' + I('check')}</div>`;
     if (mine && a.state === 'open') h += `<div class="bn">${I('users')} הקהל מצביע… ${L(a.voted + '/' + a.eligible)}</div>`;
     h += '<div class="opts">' + q.options.map((o, i) => {

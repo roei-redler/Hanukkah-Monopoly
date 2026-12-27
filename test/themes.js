@@ -22,7 +22,7 @@ let R;   // החדר של הבדיקה
   await waitFor(() => tv.s && tv.s.players.length === 3, 'joined');
 
   // ---- בחירת נושא ----
-  assert.deepStrictEqual(tv.s.themes.map((t) => t.id), ['hanukkah', 'purim', 'pesach', 'tubishvat']);
+  assert.deepStrictEqual(tv.s.themes.map((t) => t.id), ['hanukkah', 'purim', 'pesach', 'tubishvat', 'trivia']);
   assert.strictEqual(tv.s.theme.id, 'hanukkah', 'default theme');
   ps[0].send({ t: 'theme', id: 'purim' }); await sleep(250);
   assert.strictEqual(tv.s.theme.id, 'hanukkah', 'a phone cannot change the theme');
@@ -42,7 +42,7 @@ let R;   // החדר של הבדיקה
   assert.strictEqual(q.theme, 'purim', 'question comes from the Purim pool');
   tv.send({ t: 'theme', id: 'pesach' }); await sleep(200);
   assert.strictEqual(tv.s.theme.id, 'purim', 'theme cannot change mid-game');
-  for (const id of ['pesach', 'tubishvat']) assert(game.questions.filter((x) => x.theme === id).length >= 30, id + ' has questions');
+  for (const id of ['pesach', 'tubishvat', 'trivia']) assert(game.questions.filter((x) => x.theme === id).length >= 30, id + ' has questions');
   console.log('PASS: questions are drawn only from the selected theme; theme locked during a game');
 
   // ---- מלכודות ----

@@ -561,6 +561,7 @@ function renderQuestion() {
   if (!show) return;
   const cur = s.players.find((p) => p.id === s.turnPlayerId);
   setHtml($('qWho'), q.challenge ? `${I('skull-crossbones')} מלכודת אתגר – ${esc(cur ? cur.name : '')} חייב/ת לענות נכון כדי להינצל` : `${I('circle-question')} השאלה של ${esc(cur ? cur.name : '')}`);
+  setHtml($('qMeta'), q.category ? `${esc(q.category)} · <span class="lv lv${+q.level}">${esc(q.levelName)}</span>` : '');
   box.classList.toggle('challenge', !!q.challenge);
   setText($('qText'), q.text);
   const a = q.audience, total = a.counts ? a.counts.reduce((x, y) => x + y, 0) : 0;

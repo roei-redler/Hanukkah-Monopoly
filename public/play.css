@@ -74,3 +74,6 @@ html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-user
 #codeForm { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 320px; }
 #codeInput { font: inherit; font-size: 28px; font-weight: 800; letter-spacing: 4px; text-align: center; text-transform: uppercase; padding: 12px; border: 0; border-radius: 14px; color: #111; width: 100%; -webkit-user-select: text; user-select: text; }
 #codeInput::placeholder { letter-spacing: 0; font-size: 18px; font-weight: 600; }
+
+.qmeta { font-size: 15px; font-weight: 700; opacity: .95; }
+.lv1 { color: #5dffa0; } .lv2 { color: #9be7ff; } .lv3 { color: #ffd23f; } .lv4 { color: #ff9d5d; } .lv5 { color: #ff8a8a; }

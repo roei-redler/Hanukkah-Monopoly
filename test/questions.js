@@ -33,5 +33,15 @@ for (const [theme, Q] of Object.entries(ALL)) {
   totalFails += fails.length;
   if (Q.length < 30) { console.error(`[${theme}] כשל   פחות מ-30 שאלות`); totalFails++; }
 }
+// טריוויה: מאגר גדול, מאוזן בין תחומים ודרגות, והתשובה הנכונה לא בולטת תמיד כארוכה ביותר
+{
+  const T = ALL.trivia, by = {}, lv = {};
+  T.forEach(([, , m]) => { by[m.category] = (by[m.category] || 0) + 1; lv[m.level] = (lv[m.level] || 0) + 1; });
+  console.log('[trivia] תחומים:', JSON.stringify(by), 'דרגות:', JSON.stringify(lv));
+  const longest = T.filter(([, o]) => o[0].length > Math.max(...o.slice(1).map((x) => x.length))).length;
+  console.log(`[trivia] התשובה הנכונה היא הארוכה ביותר ב-${Math.round(longest / T.length * 100)}% מהשאלות`);
+  if (T.length < 300 || Object.keys(by).length !== 11 || Object.values(by).some((n) => n < 25) || Object.keys(lv).length !== 5) { console.error('[trivia] כשל   המאגר קטן או לא מאוזן'); totalFails++; }
+  T.forEach(([t, o]) => { if (t.length > 95 || o.some((x) => x.length > 34)) console.log(`[trivia] אזהרה  ארוך למסך: ${t.length} "${t}"`); });
+}
 if (totalFails) process.exit(1);
 console.log(`PASS: אין כפילויות באף נושא (${Object.keys(ALL).length} נושאים, ${Object.values(ALL).reduce((a, q) => a + q.length, 0)} שאלות)`);

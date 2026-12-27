@@ -2,6 +2,8 @@
 const crypto = require('crypto');
 const { THEMES, DEFAULT_THEME, themeOf, themeList } = require('./themes');
 
+// תחום ודרגת קושי לפי נושא+נוסח השאלה (רק לשאלות שיש להן, כמו טריוויה)
+const META = new Map(Object.entries(require('./questions')).flatMap(([th, list]) => list.filter((q) => q[2]).map((q) => [th + '|' + q[0], q[2]])));
 const MAX_PLAYERS = 50;               // עד 50 שחקנים, כל אחד כלי נפרד על הלוח
 const MAX_LIFELINES = 4;               // סך גלגלי ההצלה המקסימלי לשחקן
 const ELEMENTS_FOR_REWARD = 3;
@@ -318,9 +320,9 @@ class Game {
       return this.setTimer('effect', 3000, () => this.moveBy(steps));
     }
     if (!this.questions.length) { this.say('אין שאלות במסד!', 'bad'); return this.endTurn(); }
-    const { id, text, options, correct } = this.pickQuestion();
+    const { id, meta, text, options, correct } = this.pickQuestion();
     this.q = {
-      id, text, options, correct, hidden: [], chosen: null, revealed: false,
+      id, meta, text, options, correct, hidden: [], chosen: null, revealed: false,
       deadline: Date.now() + T.ANSWER, pausedRemaining: null,
       audience: { state: 'none', votes: {}, counts: null, endsAt: 0 },
       used: { audience: false, fifty: false, swap: false }, challenge: !!opts.challenge
@@ -340,7 +342,7 @@ class Game {
     const base = pick(pool);
     this.used.add(base.id);
     const order = shuffle([0, 1, 2, 3].slice(0, base.options.length));
-    return { id: base.id, text: base.text, options: order.map((i) => base.options[i]), correct: order.indexOf(0) };
+    return { id: base.id, meta: META.get((base.theme || DEFAULT_THEME) + '|' + base.text) || null, text: base.text, options: order.map((i) => base.options[i]), correct: order.indexOf(0) };
   }
 
   useLifeline(playerId, type) {
@@ -706,7 +708,7 @@ class Game {
       const a = q.audience;
       const voters = this.players.filter((x) => x !== this.current && x.connected);
       question = {
-        id: q.id, text: q.text, options: q.options, hidden: q.hidden,
+        id: q.id, text: q.text, category: q.meta ? q.meta.category : null, level: q.meta ? q.meta.level : null, levelName: q.meta ? q.meta.levelName : null, options: q.options, hidden: q.hidden,
         deadline: q.deadline, revealed: q.revealed, chosen: q.chosen,
         correct: q.revealed ? q.correct : null,
         used: q.used, challenge: !!q.challenge,
