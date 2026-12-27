@@ -6,9 +6,10 @@ const express = require('express');
 const QRCode = require('qrcode');
 const { WebSocketServer } = require('ws');
 const { createDb } = require('./db');
-const { Game } = require('./game');
+const { Rooms, normCode } = require('./rooms');
 
 const PORT = Number(process.env.PORT || 3000);
+const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // מפתח אופציונלי למסך המשחק: אם מוגדר, רק מסך שנפתח עם ?key=<המפתח> יכול להתחיל/לאפס משחק
 const TV_KEY = String(process.env.TV_KEY || '');
@@ -25,33 +26,10 @@ function baseUrl(req) {
 
 async function main(dbOverride) {
   const db = dbOverride || await createDb();
-  const clients = new Set();               // { ws, role, deviceId, playerId }
+  const clients = new Set();               // { ws, role, room, deviceId, playerId }
 
   const send = (c, obj) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(obj)); };
-  const game = new Game(db, {
-    onChange() { scheduleBroadcast(); },
-    onToast(pid, text) { clients.forEach((c) => { if (c.playerId === pid) send(c, { t: 'toast', text }); }); },
-    onAlert(pid, kind, text) { clients.forEach((c) => { if (c.playerId === pid) send(c, { t: 'alert', kind, text }); }); }
-  });
-  await game.init();
-
-  // מאחדים עדכונים רצופים לשידור אחד כל ~80ms, כדי שהשרת לא יציף 50 מכשירים בעשרות הודעות בשנייה.
-  let bcastTimer = null;
-  function scheduleBroadcast() {
-    if (bcastTimer) return;
-    bcastTimer = setTimeout(() => { bcastTimer = null; broadcast(); }, 80);
-  }
-  function broadcast() {
-    const view = game.view();
-    const base = JSON.stringify(view);
-    clients.forEach((c) => {
-      if (!c.role || c.ws.readyState !== 1) return;
-      if (c.role === 'player' && c.playerId) {
-        // כל טלפון מקבל את אותו מצב ציבורי (נבנה ונסדר פעם אחת) + המידע האישי שלו
-        c.ws.send(`{"t":"state","you":${c.playerId},"myVote":${JSON.stringify(game.myVote(c.playerId))},"s":${base}}`);
-      } else c.ws.send(`{"t":"state","s":${base}}`);
-    });
-  }
+  const rooms = new Rooms(db);
 
   const app = express();
   app.set('trust proxy', true);
@@ -71,7 +49,8 @@ async function main(dbOverride) {
   app.get('/healthz', (req, res) => res.json({ ok: true }));   // בלי פרטים פנימיים
   app.get('/api/join-info', async (req, res) => {
     try {
-      const url = `${baseUrl(req)}/play`;
+      const code = normCode(req.query.room);   // ה-QR מוביל רק לחדר של המסך הזה
+      const url = `${baseUrl(req)}/play${code ? '?r=' + code : ''}`;
       if (url.length > 200) return res.status(400).json({ error: 'bad host' });
       const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#0b1d4a', light: '#ffffff' } });
       res.json({ url, svg });
@@ -111,7 +90,22 @@ async function main(dbOverride) {
     if (arr.length >= 60) { joinsByIp.set(ip, arr); return false; }
     arr.push(now); joinsByIp.set(ip, arr); return true;
   }
-  const MAX_CONN = 300, MAX_CONN_PER_IP = 80;   // 50 שחקנים + מסכים יכולים לחלוק IP אחד (אותו Wi‑Fi)
+  // הגבלות לכל IP בדקה: פתיחת חדרים חדשים, וניסיונות עם קוד חדר שגוי (מונע ניחוש קודים)
+  const hits = { room: new Map(), bad: new Map() };
+  function limited(kind, ip, max, count = true) {
+    const now = Date.now(), arr = (hits[kind].get(ip) || []).filter((t) => now - t < 60000);
+    if (count && arr.length < max) arr.push(now);
+    else if (arr.length >= max) { hits[kind].set(ip, arr); return true; }
+    hits[kind].set(ip, arr); return false;
+  }
+  async function findRoom(c, code) {
+    if (limited('bad', c.ip, 30, false)) throw new Error('too many wrong room codes');
+    const room = await rooms.get(code);
+    if (!room) limited('bad', c.ip, 30);
+    return room;
+  }
+  const NO_ROOM = { t: 'error', code: 'room', text: 'המשחק לא נמצא. סרקו שוב את הקוד שעל מסך הטלוויזיה.' };
+  const MAX_CONN = 1000, MAX_CONN_PER_IP = 80;   // 50 שחקנים + מסכים יכולים לחלוק IP אחד (אותו Wi‑Fi)
   const perIp = new Map();
   const clientIp = (req) => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const sameOrigin = (req) => {
@@ -138,7 +132,7 @@ async function main(dbOverride) {
     const ip = clientIp(req);
     perIp.set(ip, (perIp.get(ip) || 0) + 1);
     ws.on('close', () => { const n = (perIp.get(ip) || 1) - 1; if (n <= 0) perIp.delete(ip); else perIp.set(ip, n); });
-    const c = { ws, ip, role: null, deviceId: null, playerId: null, alive: true, msgs: 0, since: Date.now() };
+    const c = { ws, ip, room: null, role: null, deviceId: null, playerId: null, alive: true, msgs: 0, since: Date.now() };
     clients.add(c);
     ws.on('pong', () => { c.alive = true; });
     ws.on('message', async (raw) => {
@@ -146,47 +140,83 @@ async function main(dbOverride) {
       if (Date.now() - c.since > 1000) { c.since = Date.now(); c.msgs = 0; }
       if (++c.msgs > 20) return;
       let m; try { m = JSON.parse(raw); } catch { return; }
-      try { await handle(c, m, req); } catch (e) { console.error('[ws]', e); }
+      try { await handle(c, m, req); } catch (e) {
+        console.error('[ws]', e.message);
+        // לא הצלחנו לבדוק את החדר כרגע: המכשיר מנסה שוב, ולא מקבל בטעות "החדר לא קיים"
+        if (!c.role && m && m.t === 'hello' && m.role === 'tv') send(c, { t: 'busy' });
+        else if (!c.role && m && (m.t === 'hello' || m.t === 'peek')) setTimeout(() => ws.close(), 3000);
+      }
     });
     ws.on('close', () => {
       clients.delete(c);
+      if (!c.room) return;
+      c.room.remove(c);
       if (c.role === 'player' && c.deviceId) {
-        const stillThere = [...clients].some((x) => x.role === 'player' && x.deviceId === c.deviceId);
-        if (!stillThere) game.setConnected(c.deviceId, false);
+        const stillThere = [...c.room.clients].some((x) => x.role === 'player' && x.deviceId === c.deviceId);
+        if (!stillThere) c.room.game.setConnected(c.deviceId, false);
       }
     });
     ws.on('error', () => {});
   });
 
+  async function helloTv(c, m) {
+    // אם הוגדר TV_KEY – רק מסך עם המפתח פותח חדר ושולט בו
+    const keyOk = !TV_KEY || (typeof m.key === 'string' && m.key.length === TV_KEY.length && crypto.timingSafeEqual(Buffer.from(hash(m.key)), Buffer.from(hash(TV_KEY))));
+    let room = m.room ? await findRoom(c, m.room) : null, token = null, host = false;
+    if (room) { host = room.isHost(m.token); if (!host && m.token) room = null; }   // מפתח לא מתאים – המסך מקבל חדר חדש משלו
+    if (!room) {
+      if (!keyOk) return send(c, { t: 'init', control: false });
+      const made = limited('room', c.ip, 20) ? null : await rooms.create();
+      if (!made) return send(c, { t: 'busy' });
+      room = made.room; token = made.token; host = true;
+    }
+    if (c.ws.readyState !== 1) return;
+    const control = host && keyOk;
+    c.role = control ? 'tv' : 'viewer'; room.add(c);
+    send(c, { t: 'init', control, room: room.code, token: token || undefined });   // המפתח נשלח פעם אחת בלבד, ורק למסך שפתח את החדר
+    room.schedule();
+  }
+
+  async function helloPlayer(c, m, req) {
+    if (typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
+    const room = await findRoom(c, m.room);
+    if (!room) return send(c, NO_ROOM);
+    if (c.ws.readyState !== 1) return;            // התנתק בזמן שהחדר נטען
+    const game = room.game;
+    if (!game.byDevice(m.deviceId) && !allowNewPlayer(c.ip)) return send(c, { t: 'error', text: 'יותר מדי הצטרפויות מאותה רשת. נסו שוב בעוד דקה.' });
+    const r = await game.join(m.deviceId, typeof m.name === 'string' ? m.name : '');
+    if (r.error) return send(c, { t: 'error', text: r.error });
+    c.role = 'player'; c.deviceId = m.deviceId; c.playerId = r.player.id; room.add(c);
+    if (c.ws.readyState !== 1) { room.remove(c); game.setConnected(c.deviceId, false); return; }
+    r.player.fingerprint = String(m.fp || '').slice(0, 80);
+    r.player.ua = String(req.headers['user-agent'] || '');
+    db.upsertPlayer(r.player.deviceId, r.player.fingerprint, r.player.name, r.player.ua);
+    send(c, { t: 'init', you: c.playerId });
+    room.schedule();
+  }
+
   async function handle(c, m, req) {
+    if (!m || typeof m !== 'object') return;
     switch (m.t) {
       case 'hello': {
-        if (c.role) return;                       // כל חיבור מזדהה פעם אחת בלבד (אי אפשר להחליף תפקיד/שחקן באמצע)
-        if (m.role === 'tv') {
-          // אם הוגדר TV_KEY – רק מסך עם המפתח שולט במשחק; בלי מפתח המסך במצב צפייה בלבד
-          const ok = !TV_KEY || (typeof m.key === 'string' && m.key.length === TV_KEY.length && crypto.timingSafeEqual(Buffer.from(m.key), Buffer.from(TV_KEY)));
-          c.role = ok ? 'tv' : 'viewer';
-          send(c, { t: 'init', control: ok }); scheduleBroadcast(); return;
-        }
-        if (typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return send(c, { t: 'error', text: 'מזהה מכשיר לא תקין' });
-        if (!game.byDevice(m.deviceId) && !allowNewPlayer(c.ip)) return send(c, { t: 'error', text: 'יותר מדי הצטרפויות מאותה רשת. נסו שוב בעוד דקה.' });
-        c.role = 'player'; c.deviceId = m.deviceId;
-        const r = await game.join(m.deviceId, typeof m.name === 'string' ? m.name : '');
-        if (r.error) { send(c, { t: 'error', text: r.error }); c.role = null; return; }
-        c.playerId = r.player.id;
-        r.player.fingerprint = String(m.fp || '').slice(0, 80);
-        r.player.ua = String(req.headers['user-agent'] || '');
-        db.upsertPlayer(r.player.deviceId, r.player.fingerprint, r.player.name, r.player.ua);
-        send(c, { t: 'init', you: c.playerId });
-        scheduleBroadcast();
+        if (c.role || c.joining) return;          // כל חיבור מזדהה פעם אחת בלבד (אי אפשר להחליף תפקיד/שחקן/חדר באמצע)
+        c.joining = true;
+        try { if (m.role === 'tv') await helloTv(c, m); else await helloPlayer(c, m, req); } finally { c.joining = false; }
         return;
       }
       case 'peek': {
-        if (typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return;
-        const p = game.byDevice(m.deviceId);
-        send(c, { t: 'peek', inGame: !['lobby', 'finished'].includes(game.phase), known: !!p, name: p ? p.name : null, pos: p ? p.pos : null, phase: game.phase });
+        if (c.role || typeof m.deviceId !== 'string' || !DEVICE_RE.test(m.deviceId)) return;
+        const room = await findRoom(c, m.room);
+        if (!room) return send(c, NO_ROOM);
+        const g = room.game, p = g.byDevice(m.deviceId);
+        send(c, { t: 'peek', inGame: !['lobby', 'finished'].includes(g.phase), known: !!p, name: p ? p.name : null, pos: p ? p.pos : null, phase: g.phase });
         return;
       }
+    }
+    // מכאן והלאה: כל פעולה חלה רק על המשחק של החדר שהחיבור שייך אליו
+    if (!c.room || !c.role) return;
+    const game = c.room.game;
+    switch (m.t) {
       case 'surprise': if (c.playerId) game.surprise(c.playerId, m.opt, m.target); return;
       case 'rename':
         if (c.role !== 'player' || typeof m.name !== 'string') return;
@@ -200,7 +230,7 @@ async function main(dbOverride) {
       case 'kick': {
         if (c.role !== 'tv' || !Number.isInteger(m.id)) return;
         const dev = game.kick(m.id);
-        if (dev) clients.forEach((x) => { if (x.deviceId === dev) { send(x, { t: 'error', text: 'הוסרת מהמשחק על ידי המסך הראשי' }); try { x.ws.close(); } catch {} } });
+        if (dev) c.room.clients.forEach((x) => { if (x.deviceId === dev) { send(x, { t: 'error', text: 'הוסרת מהמשחק על ידי המסך הראשי' }); try { x.ws.close(); } catch {} } });
         return;
       }
       case 'answer': if (c.playerId) game.answer(c.playerId, m.i); return;
@@ -213,7 +243,8 @@ async function main(dbOverride) {
 
   // ניקוי חיבורים שמתו
   const hb = setInterval(() => {
-    for (const [ip, arr] of joinsByIp) if (!arr.some((t) => Date.now() - t < 60000)) joinsByIp.delete(ip);   // לא צוברים כתובות ישנות
+    for (const mp of [joinsByIp, hits.room, hits.bad]) for (const [ip, arr] of mp) if (!arr.some((t) => Date.now() - t < 60000)) mp.delete(ip);
+    rooms.sweep();   // לא צוברים כתובות ישנות
     clients.forEach((c) => {
       if (!c.alive) return c.ws.terminate();
       c.alive = false; try { c.ws.ping(); } catch {}
@@ -222,9 +253,11 @@ async function main(dbOverride) {
 
   await new Promise((r) => server.listen(PORT, r));
   console.log(`[server] מאזין על פורט ${server.address().port}`);
-  const shutdown = async () => { clearInterval(hb); game.clearAll(); server.close(); await db.close(); };
+  const shutdown = async () => { clearInterval(hb); rooms.dispose(); server.close(); await db.close(); };
   process.on('SIGTERM', async () => { await shutdown(); process.exit(0); });
-  return { server, game, shutdown, port: server.address().port };
+  // openRoom – לבדיקות: פותח חדר ומחזיר את המשחק שבו
+  const openRoom = async () => { const { room, token } = await rooms.create(); return { code: room.code, token, game: room.game }; };
+  return { server, rooms, openRoom, shutdown, port: server.address().port };
 }
 
 process.on('unhandledRejection', (e) => console.error('[server] unhandled rejection:', e && e.message ? e.message : e));

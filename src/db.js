@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS games (
   winner_device_id TEXT,
   state JSONB
 );
+CREATE TABLE IF NOT EXISTS rooms (
+  code TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS answer_log (
   id SERIAL PRIMARY KEY,
   game_id INTEGER,
@@ -67,6 +73,7 @@ async function createDb(poolOverride) {
   // הרחבת הטבלה לנושאים (בטוח להריץ שוב)
   try { await pool.query("ALTER TABLE questions ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'hanukkah'"); }
   catch (e) { console.warn('[db] theme column:', e.message); }
+  await pool.query('ALTER TABLE games ADD COLUMN IF NOT EXISTS room TEXT');   // לאיזה חדר שייך המשחק
   for (const { theme, text, options } of seedRows()) {
     await pool.query(
       'INSERT INTO questions(hash,text,options,theme) VALUES($1,$2,$3,$4) ON CONFLICT (hash) DO NOTHING',
@@ -93,8 +100,18 @@ async function createDb(poolOverride) {
       const { rows } = await pool.query('SELECT name FROM players WHERE device_id=$1', [deviceId]);
       return rows[0] || null;
     }),
-    createGame: safe('createGame', async () => {
-      const { rows } = await pool.query('INSERT INTO games(started_at) VALUES (now()) RETURNING id');
+    // מחזיר true אם החדר נוצר, false אם הקוד תפוס
+    createRoom: safe('createRoom', async (code, tokenHash) => {
+      const { rows } = await pool.query('INSERT INTO rooms(code,token_hash) VALUES($1,$2) ON CONFLICT (code) DO NOTHING RETURNING code', [code, tokenHash]);
+      return rows.length > 0;
+    }),
+    // בכוונה בלי safe: תקלה במסד חייבת להיראות אחרת מ"החדר לא קיים"
+    loadRoom: async (code) => {
+      const { rows } = await pool.query('UPDATE rooms SET last_used=now() WHERE code=$1 RETURNING token_hash', [code]);
+      return rows[0] ? { tokenHash: rows[0].token_hash } : null;
+    },
+    createGame: safe('createGame', async (room) => {
+      const { rows } = await pool.query('INSERT INTO games(started_at,room) VALUES (now(),$1) RETURNING id', [room]);
       return rows[0].id;
     }),
     saveGame: safe('saveGame', (id, state) => pool.query('UPDATE games SET state=$2 WHERE id=$1', [id, JSON.stringify(state)])),
@@ -109,10 +126,10 @@ async function createDb(poolOverride) {
     logAnswer: safe('logAnswer', (gameId, deviceId, qid, chosen, correct, lifelines) => pool.query(
       'INSERT INTO answer_log(game_id,device_id,question_id,chosen,correct,lifelines) VALUES($1,$2,$3,$4,$5,$6)',
       [gameId, deviceId, qid, chosen, correct, JSON.stringify(lifelines)])),
-    loadLastOpenGame: safe('loadLastOpenGame', async () => {
+    loadLastOpenGame: safe('loadLastOpenGame', async (room) => {
       const { rows } = await pool.query(
         `SELECT id,state FROM games WHERE finished_at IS NULL AND state IS NOT NULL
-         AND started_at > now() - interval '12 hours' ORDER BY id DESC LIMIT 1`);
+         AND room=$1 AND started_at > now() - interval '12 hours' ORDER BY id DESC LIMIT 1`, [room]);
       return rows[0] || null;
     }),
     close: () => pool.end()
@@ -120,13 +137,15 @@ async function createDb(poolOverride) {
 }
 
 function memoryDb() {
-  const players = new Map();
+  const players = new Map(), rooms = new Map();
   let gid = 0;
   return {
     persistent: false,
     loadQuestions: async () => seedRows().map((q, i) => ({ id: i + 1, ...q })),
     upsertPlayer: async (d, fp, name) => { players.set(d, { name }); },
     getPlayer: async (d) => players.get(d) || null,
+    createRoom: async (code, tokenHash) => { if (rooms.has(code)) return false; rooms.set(code, { tokenHash }); return true; },
+    loadRoom: async (code) => rooms.get(code) || null,
     createGame: async () => ++gid,
     saveGame: async () => {},
     abandonGame: async () => {},

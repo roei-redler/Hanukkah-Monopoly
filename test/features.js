@@ -8,14 +8,16 @@ const { main } = require('../src/server');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, label, ms = 15000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(25); } throw new Error('timeout: ' + label); }
 
+let R;   // החדר של הבדיקה
 (async () => {
   const db = await createDb();
-  const { port, game, shutdown } = await main(db);
+  const { port, openRoom, shutdown } = await main(db);
+  R = await openRoom(); const game = R.game;
   const mk = (hello) => { const c = { s: null, msgs: [] }; c.ws = new WebSocket(`ws://localhost:${port}/ws`);
     c.ws.on('message', (d) => { const m = JSON.parse(d); c.msgs.push(m); if (m.t === 'state') { c.s = m.s; c.you = m.you ?? c.you; } });
     c.send = (o) => c.ws.send(JSON.stringify(o)); c.ready = new Promise((r) => c.ws.on('open', r)).then(() => c.send(hello)); return c; };
-  const tv = mk({ t: 'hello', role: 'tv' }); await tv.ready;
-  const ps = []; for (let i = 0; i < 2; i++) { const p = mk({ t: 'hello', role: 'player', deviceId: 'featuretest' + i + 'abcdefghi', name: 'F' + i }); await p.ready; ps.push(p); }
+  const tv = mk({ t: 'hello', role: 'tv', room: R.code, token: R.token }); await tv.ready;
+  const ps = []; for (let i = 0; i < 2; i++) { const p = mk({ t: 'hello', role: 'player', room: R.code, deviceId: 'featuretest' + i + 'abcdefghi', name: 'F' + i }); await p.ready; ps.push(p); }
   await waitFor(() => tv.s && tv.s.players.length === 2, 'joined');
   assert.deepStrictEqual(tv.s.players[0].lifelines, { audience: 1, fifty: 1, swap: 1 }, 'everyone starts with one of each of the 3 lifelines');
   tv.send({ t: 'start' });

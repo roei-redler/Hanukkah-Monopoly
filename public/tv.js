@@ -16,14 +16,21 @@ const TV_KEY_LOCAL = (() => {
   try { if (k) { localStorage.setItem('hm_tv_key', k); u.searchParams.delete('key'); history.replaceState(null, '', u.pathname + (u.search || '')); } return localStorage.getItem('hm_tv_key') || ''; } catch { return k || ''; }
 })();
 let canControl = true;
+// החדר של הטלוויזיה הזו: הקוד מופיע ב-QR, והמפתח הסודי נשאר רק בדפדפן הזה (כך רענון או ניתוק מחזירים לאותו משחק)
+let myRoom = (() => { try { const r = JSON.parse(localStorage.getItem('hm_room') || 'null'); return r && r.code && r.token ? r : null; } catch { return null; } })();
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', key: TV_KEY_LOCAL || undefined }); };
+  ws.onopen = () => { $('conn').classList.add('hidden'); sendWs({ t: 'hello', role: 'tv', key: TV_KEY_LOCAL || undefined, room: myRoom ? myRoom.code : undefined, token: myRoom ? myRoom.token : undefined }); };
   ws.onclose = () => { $('conn').classList.remove('hidden'); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.t === 'init') { canControl = m.control !== false; document.body.classList.toggle('viewer', !canControl); }
+    if (m.t === 'init') {
+      canControl = m.control !== false; document.body.classList.toggle('viewer', !canControl);
+      if (m.room && m.token) { myRoom = { code: m.room, token: m.token }; try { localStorage.setItem('hm_room', JSON.stringify(myRoom)); } catch { /* מצב פרטי – נשמר עד רענון */ } }
+      if (m.room) loadJoinInfo(m.room);
+    }
+    if (m.t === 'busy') setTimeout(() => ws.close(), 8000);   // השרת עמוס – מנסים שוב
     if (m.t === 'state') onState(m.s);
   };
 }
@@ -873,13 +880,17 @@ addEventListener('keydown', (e) => {
 });
 
 // קוד ה-QR: אם השרת עוד לא מוכן (למשל בזמן פריסה) – מנסים שוב, אחרת אי אפשר להצטרף עד רענון ידני
-function loadJoinInfo() {
-  fetch('/api/join-info').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then((j) => {
-    joinInfo = j; $('qrBig').innerHTML = j.svg; $('miniQrImg').innerHTML = j.svg; $('joinUrl').textContent = j.url;
+let joinRoom = null;
+function loadJoinInfo(code) {
+  if (joinInfo && joinRoom === code) return;
+  joinRoom = code;
+  fetch('/api/join-info?room=' + encodeURIComponent(code)).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then((j) => {
+    if (joinRoom !== code) return;
+    joinInfo = j; $('qrBig').innerHTML = j.svg; $('miniQrImg').innerHTML = j.svg;
+    $('joinUrl').textContent = j.url.replace(/^https?:\/\//, '').replace(/\?.*$/, ''); $('roomCode').textContent = code; $('miniCode').textContent = code;
     if (S) renderHud(S);
-  }).catch(() => setTimeout(loadJoinInfo, 3000));
+  }).catch(() => setTimeout(() => { if (joinRoom === code && !joinInfo) loadJoinInfo(code); }, 3000));
 }
-loadJoinInfo();
 
 // הלוח מצויר עם אייקונים, לכן מחכים לגופן לפני החיבור (עד 3 שניות) – כך הלוח נבנה פעם אחת ולא פעמיים
 Promise.race([document.fonts.load('900 1em "Font Awesome 7 Free"', faChar('fa-gift') || undefined).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]).then(connect);

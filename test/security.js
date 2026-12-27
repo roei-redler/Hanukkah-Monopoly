@@ -13,9 +13,11 @@ const get = (port, path, headers = {}) => new Promise((res, rej) => {
   http.get({ host: 'localhost', port, path, headers }, (r) => { let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: b })); }).on('error', rej);
 });
 
+let R;   // החדר של הבדיקה
 (async () => {
   const db = await createDb();
-  const { port, game, shutdown } = await main(db);
+  const { port, openRoom, shutdown } = await main(db);
+  R = await openRoom(); const game = R.game;
   const mk = (hello, opts) => {
     const c = { s: null, msgs: [], closed: null };
     c.ws = new WebSocket(`ws://localhost:${port}/ws`, opts);
@@ -62,36 +64,36 @@ const get = (port, path, headers = {}) => new Promise((res, rej) => {
   console.log('PASS: cross-site WebSocket connections are rejected');
 
   // 5) מסך בלי מפתח (כש-TV_KEY מוגדר) – צפייה בלבד, לא יכול להתחיל/לאפס
-  const players = []; for (let i = 0; i < 3; i++) { const p = mk({ t: 'hello', role: 'player', deviceId: dev(i), name: 'P' + i }); await p.ready; players.push(p); }
-  const fakeTv = mk({ t: 'hello', role: 'tv' }); await fakeTv.ready;
+  const players = []; for (let i = 0; i < 3; i++) { const p = mk({ t: 'hello', role: 'player', room: R.code, deviceId: dev(i), name: 'P' + i }); await p.ready; players.push(p); }
+  const fakeTv = mk({ t: 'hello', role: 'tv', room: R.code }); await fakeTv.ready;
   await waitFor(() => fakeTv.init, 'fake tv init');
   assert.strictEqual(fakeTv.init.control, false, 'TV without key has no control');
   await waitFor(() => fakeTv.s && fakeTv.s.players.length === 3, 'viewer sees state');
   fakeTv.send({ t: 'start' }); fakeTv.send({ t: 'restart' }); fakeTv.send({ t: 'lobby' }); await sleep(300);
   assert.strictEqual(game.phase, 'lobby', 'viewer cannot start the game');
   // 6) טלפון לא יכול להפוך למסך: hello שני על אותו חיבור מתעלמים ממנו
-  players[0].send({ t: 'hello', role: 'tv', key: 'test-secret-key-123' }); await sleep(150);
+  players[0].send({ t: 'hello', role: 'tv', room: R.code, token: R.token, key: 'test-secret-key-123' }); await sleep(150);
   players[0].send({ t: 'start' }); await sleep(300);
   assert.strictEqual(game.phase, 'lobby', 'a phone cannot switch role to TV on the same connection');
   console.log('PASS: TV control requires the key; phones cannot switch to the TV role');
 
   // 7) מזהה מכשיר שאינו מחרוזת (מערך) נדחה
-  const arr = mk({ t: 'hello', role: 'player', deviceId: [dev(99)] }); await arr.ready;
+  const arr = mk({ t: 'hello', role: 'player', room: R.code, deviceId: [dev(99)] }); await arr.ready;
   await waitFor(() => arr.msgs.find((m) => m.t === 'error'), 'array deviceId rejected');
   assert.strictEqual(game.players.length, 3);
   // 8) אותו מכשיר בשני חיבורים בו-זמנית – בלי כפילות
-  const d1 = mk({ t: 'hello', role: 'player', deviceId: dev(50), name: 'X' }), d2 = mk({ t: 'hello', role: 'player', deviceId: dev(50), name: 'X' });
+  const d1 = mk({ t: 'hello', role: 'player', room: R.code, deviceId: dev(50), name: 'X' }), d2 = mk({ t: 'hello', role: 'player', room: R.code, deviceId: dev(50), name: 'X' });
   await Promise.all([d1.ready, d2.ready]); await sleep(300);
   assert.strictEqual(game.players.filter((p) => p.deviceId === dev(50)).length, 1, 'no duplicate player from parallel joins');
   console.log('PASS: malformed device ids rejected; parallel joins do not duplicate players');
 
   // 9) מסך עם מפתח: שולט, ויכול להסיר שחקן מזויף מהלובי (והוא לא חוזר)
-  const tv = mk({ t: 'hello', role: 'tv', key: 'test-secret-key-123' }); await tv.ready;
+  const tv = mk({ t: 'hello', role: 'tv', room: R.code, token: R.token, key: 'test-secret-key-123' }); await tv.ready;
   await waitFor(() => tv.init && tv.init.control === true, 'real tv control');
   const victimId = game.byDevice(dev(50)).id;
   tv.send({ t: 'kick', id: victimId });
   await waitFor(() => !game.byDevice(dev(50)), 'kicked');
-  const again = mk({ t: 'hello', role: 'player', deviceId: dev(50), name: 'X' }); await again.ready;
+  const again = mk({ t: 'hello', role: 'player', room: R.code, deviceId: dev(50), name: 'X' }); await again.ready;
   await waitFor(() => again.msgs.find((m) => m.t === 'error'), 'kicked device cannot rejoin');
   players[1].send({ t: 'kick', id: players[2].s ? game.byDevice(dev(2)).id : 0 }); await sleep(200);
   assert(game.byDevice(dev(2)), 'a phone cannot kick anyone');

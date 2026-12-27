@@ -34,12 +34,16 @@
   const snd = window.HMSound;   // public/sound.js
   const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* */ } };
 
+  // ---------- החדר (המשחק של הטלוויזיה שנסרקה) ----------
+  const cleanRoom = (v) => { const c = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return /^[2-9A-HJKMNP-Z]{6}$/.test(c) ? c : null; };
+  let room = cleanRoom(new URLSearchParams(location.search).get('r'));
+
   // ---------- חיבור ----------
   let ws, S = null, you = null, myVote = null, offset = 0, joined = false, wantJoin = false, peekInfo = null, retry = 0;
   let turnT = null, lastTick = 0, lastMsg = 0, reconnectT = null, pickingTarget = false, lastPhaseKey = '', myNameLocal = store('hm_name') || '';
   const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
   const session = (v) => { try { if (v === undefined) return sessionStorage.getItem('hm_in'); sessionStorage.setItem('hm_in', v); } catch { /* */ } return null; };
-  const join = () => { joined = true; session('1'); send({ t: 'hello', role: 'player', deviceId, fp, name: myNameLocal || undefined }); };
+  const join = () => { joined = true; session(room); send({ t: 'hello', role: 'player', room, deviceId, fp, name: myNameLocal || undefined }); };
 
   function connect() {
     clearTimeout(reconnectT);
@@ -48,7 +52,8 @@
       if (sock !== ws) return sock.close();
       $('conn').classList.remove('off'); retry = 0;
       if (joined) join();                // חיבור מחדש באותו דף – ממשיכים אוטומטית
-      else send({ t: 'peek', deviceId });
+      else if (room) send({ t: 'peek', deviceId, room });
+      else renderCode();
     };
     ws.onclose = () => { if (sock !== ws) return; $('conn').classList.add('off'); clearTimeout(reconnectT); reconnectT = setTimeout(connect, Math.min(4000, 700 + retry++ * 500)); };
     ws.onmessage = (e) => {
@@ -59,6 +64,7 @@
       if (m.t === 'init') { you = m.you; return; }
       if (m.t === 'state') { you = m.you ?? you; myVote = m.myVote ?? null; onState(m.s); return; }
       if (m.t === 'toast') return toast(m.text);
+      if (m.t === 'error' && m.code === 'room') { joined = false; S = null; return renderCode(m.text); }
       if (m.t === 'error') { joined = false; $('app').__h = null; $('app').innerHTML = `<div class="center"><h2>${I('face-frown')}</h2><p>${esc(m.text)}</p></div>`; return; }
       if (m.t === 'alert') return onAlert(m);
     };
@@ -67,9 +73,25 @@
   function onPeek(m) {
     if (joined) return;                  // רק תשובה לבדיקת חיבור
     peekInfo = m;
-    if (m.inGame && m.known && session() === '1') return join();   // רענון בטעות באמצע משחק – חוזרים ישר פנימה
+    if (m.inGame && m.known && session() === room) return join();   // רענון בטעות באמצע משחק – חוזרים ישר פנימה
     if (m.inGame) return renderWelcome();   // משחק בעיצומו – נותנים לבחור להמשיך
     join();
+  }
+
+  // אין קוד בכתובת, או שהחדר כבר לא קיים: סריקה מחדש או הקלדת הקוד שעל הטלוויזיה
+  function renderCode(msg) {
+    $('app').__h = null;
+    $('app').innerHTML = `<div class="center"><div style="font-size:64px">${I('qrcode')}</div><h2>הצטרפות למשחק</h2>
+      <p class="muted">${esc(msg || 'סרקו את הקוד שעל מסך הטלוויזיה, או הקלידו כאן את קוד המשחק שמופיע בה.')}</p>
+      <form id="codeForm"><input id="codeInput" dir="ltr" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="קוד המשחק" aria-label="קוד המשחק">
+      <button class="btn gold" type="submit">כניסה</button></form></div>`;
+    $('codeForm').onsubmit = (e) => {
+      e.preventDefault();
+      const c = cleanRoom($('codeInput').value);
+      if (!c) return toast('הקוד מורכב מ-6 אותיות ומספרים');
+      room = c; history.replaceState(history.state, '', '/play?r=' + c);
+      send({ t: 'peek', deviceId, room });
+    };
   }
 
   function renderWelcome() {
@@ -317,7 +339,7 @@
   });
   $('leaveNo').onclick = () => $('leaveDlg').classList.add('hidden');   // הלחיצה עצמה מתקינה מחדש את ההגנה
   $('leaveYes').onclick = (e) => {
-    e.stopPropagation(); leaving = true; session('0'); $('leaveDlg').classList.add('hidden');
+    e.stopPropagation(); leaving = true; session(''); $('leaveDlg').classList.add('hidden');
     if (trapped) { trapped = false; history.go(-2); } else history.back();
     // אין דף קודם (נפתח מסריקת QR): מתנתקים ומציגים מסך חזרה
     setTimeout(() => { if (document.hidden) return; leaving = false; joined = false; S = null; you = null; ws.close(); }, 600);
@@ -353,7 +375,7 @@
     if (!ws || ws.readyState > 1) return connect();
     // אחרי נעילת מסך החיבור עלול להיראות פתוח ולהיות מת: בודקים, ואם אין תשובה תוך 2.5 שניות – מתחברים מחדש
     const sock = ws, t0 = Date.now();
-    send({ t: 'peek', deviceId });
+    send({ t: 'peek', deviceId, room });
     setTimeout(() => { if (sock === ws && lastMsg < t0) { $('conn').classList.add('off'); connect(); sock.close(); } }, 2500);
   });
   connect();

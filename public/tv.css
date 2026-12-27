@@ -269,3 +269,7 @@ body.lite .rl-pointer { filter: none; }
 body.lite .opt.hide { filter: none; }
 body.lite .trophy, body.lite #holdOverlay .hold-ic { animation: none; }
 body.lite .confetti { will-change: transform; }
+
+#joinLine { font-size: 2.6vh; opacity: .95; }
+#roomCode { font-size: 3.6vh; letter-spacing: .3vw; color: var(--accent, #ffd23f); }
+#miniQr .mq-code { font-size: 2.3vh; font-weight: 800; color: #0b1d4a; } #miniCode { letter-spacing: .1vw; }

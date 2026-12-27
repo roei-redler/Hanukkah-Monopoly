@@ -24,13 +24,14 @@ function client(port, role, deviceId) {
   });
   c.send = (o) => c.ws.send(JSON.stringify(o));
   c.ready = new Promise((r) => c.ws.on('open', r)).then(() => {
-    if (role === 'tv') c.send({ t: 'hello', role: 'tv' });
+    if (role === 'tv') c.send({ t: 'hello', role: 'tv', room: R.code, token: R.token });
     else if (role === 'peek-only') { /* manual */ }
-    else c.send({ t: 'hello', role: 'player', deviceId, fp: 'fp-' + deviceId.slice(0, 4), name: 'P-' + deviceId.slice(0, 3) });
+    else c.send({ t: 'hello', role: 'player', room: R.code, deviceId, fp: 'fp-' + deviceId.slice(0, 4), name: 'P-' + deviceId.slice(0, 3) });
   });
   return c;
 }
 
+let R;   // החדר של הבדיקה
 (async () => {
   const mem = newDb();
   const { Pool } = mem.adapters.createPg();
@@ -38,7 +39,8 @@ function client(port, role, deviceId) {
   const db = await createDb(pool);
   const qs = await db.loadQuestions();
   assert(qs.length >= 30, 'questions seeded: ' + qs.length);
-  const { port, game, shutdown } = await main(db);
+  const { port, openRoom, shutdown } = await main(db);
+  R = await openRoom(); const game = R.game;
 
   const tv = client(port, 'tv'); await tv.ready;
   const ids = ['aaaaaaaa11111111aaaa', 'bbbbbbbb22222222bbbb', 'cccccccc33333333cccc'];
@@ -163,10 +165,10 @@ function client(port, role, deviceId) {
 
   // --- חזרה למשחק: peek + hello מאותו מכשיר ---
   b.ws.close(); await waitFor(() => game.byDevice(ids[1]).connected === false, 'disconnect flagged');
-  const b2 = client(port, 'peek-only'); b2.ready = new Promise((r) => b2.ws.on('open', r)).then(() => b2.send({ t: 'peek', deviceId: ids[1] }));
+  const b2 = client(port, 'peek-only'); b2.ready = new Promise((r) => b2.ws.on('open', r)).then(() => b2.send({ t: 'peek', room: R.code, deviceId: ids[1] }));
   await b2.ready; await waitFor(() => b2.peek, 'peek reply');
   assert(b2.peek.inGame && b2.peek.known && b2.peek.name === 'דוד', 'peek shows resumable game');
-  b2.send({ t: 'hello', role: 'player', deviceId: ids[1], fp: 'x' });
+  b2.send({ t: 'hello', role: 'player', room: R.code, deviceId: ids[1], fp: 'x' });
   await waitFor(() => b2.you, 'rejoined');
   assert.strictEqual(game.players.length, 3, 'no duplicate player on rejoin');
   assert.strictEqual(game.byDevice(ids[1]).name, 'דוד');

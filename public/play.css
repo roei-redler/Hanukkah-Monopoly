@@ -70,3 +70,7 @@ html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-user
 #nameBtn:disabled { opacity: 1; } #nameBtn:disabled .fa-pen { display: none; }
 #leaveDlg { position: fixed; inset: 0; background: #000c; display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
 #leaveDlg .box { background: #14307f; border: 2px solid #6f9bff; border-radius: 20px; padding: 22px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; text-align: center; font-size: 17px; }
+
+#codeForm { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 320px; }
+#codeInput { font: inherit; font-size: 28px; font-weight: 800; letter-spacing: 4px; text-align: center; text-transform: uppercase; padding: 12px; border: 0; border-radius: 14px; color: #111; width: 100%; -webkit-user-select: text; user-select: text; }
+#codeInput::placeholder { letter-spacing: 0; font-size: 18px; font-weight: 600; }

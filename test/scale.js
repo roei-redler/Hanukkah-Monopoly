@@ -8,6 +8,7 @@ const { main } = require('../src/server');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, label, ms = 25000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(25); } throw new Error('timeout waiting for: ' + label); }
 
+let R;   // החדר של הבדיקה
 (async () => {
   const { boardLength } = require('../src/game');
   const lens = [1, 2, 4, 8, 12, 20, 30, 50].map(boardLength);
@@ -15,15 +16,16 @@ async function waitFor(fn, label, ms = 25000) { const t0 = Date.now(); while (Da
   assert(boardLength(50) >= 10 && boardLength(1) <= 170, 'board length within limits');
   console.log('PASS: board length shrinks as players grow (' + lens.join(' > ') + ')');
   const db = await createDb();
-  const { port, game, shutdown } = await main(db);
+  const { port, openRoom, shutdown } = await main(db);
+  R = await openRoom(); const game = R.game;
   const mk = (role, i) => {
     const c = { s: null, you: null, errors: [], bytes: 0, lastAt: 0 };
     c.ws = new WebSocket(`ws://localhost:${port}/ws`);
     c.ws.on('message', (d) => { c.bytes += d.length; const m = JSON.parse(d); if (m.t === 'state') { c.s = m.s; c.you = m.you ?? c.you; c.myVote = m.myVote; c.lastAt = Date.now(); } if (m.t === 'error') c.errors.push(m.text); });
     c.send = (o) => c.ws.send(JSON.stringify(o));
     c.ready = new Promise((r) => c.ws.on('open', r)).then(() => {
-      if (role === 'tv') c.send({ t: 'hello', role: 'tv' });
-      else c.send({ t: 'hello', role: 'player', deviceId: 'scaletest' + String(i).padStart(3, '0') + 'x'.repeat(10), fp: 'f' + i, name: 'שחקן-' + i });
+      if (role === 'tv') c.send({ t: 'hello', role: 'tv', room: R.code, token: R.token });
+      else c.send({ t: 'hello', role: 'player', room: R.code, deviceId: 'scaletest' + String(i).padStart(3, '0') + 'x'.repeat(10), fp: 'f' + i, name: 'שחקן-' + i });
     });
     return c;
   };
