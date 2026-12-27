@@ -532,7 +532,7 @@ class Game {
       fx = { icon: 'fa-road-barrier', text: `${pre}${p.name} שם/ה מכשול ל${t.name} – התור הבא של ${t.name} ידולג!`,
         apply: () => { t.skip = true; this.alert(t.id, 'skip', `${p.name} שם/ה לך מכשול! התור הבא שלך ידולג`); return 0; } };
     } else if (opt === 2) {
-      fx = { icon: 'fa-rocket', text: `${pre}${p.name} קופץ/ת 5 משבצות קדימה!`, apply: () => this.moveTo(p, p.pos + 5) };
+      fx = { icon: 'fa-rocket', text: `${pre}${p.name} קופץ/ת 5 משבצות קדימה!`, land: true, apply: () => this.moveTo(p, p.pos + 5) };
     } else if (opt === 3) {
       fx = { icon: 'fa-ticket', text: `${pre}${p.name} קיבל/ה פטור משאלה בתור הבא!`, apply: () => { p.freePass = true; return 0; } };
     } else if (opt === 4) {
@@ -556,6 +556,7 @@ class Game {
       this.changed();
       this.setTimer('move', moveMs(dist) + (dist ? T.AFTER_MOVE : 300), () => {
         if (p.pos >= this.len - 1) return this.finish(p);
+        if (fx.land) return this.landed();   // קפיצה קדימה: המשבצת שנחתו עליה פועלת כמו בנחיתה רגילה (מלכודת, הפתעה, אלמנט)
         this.endTurn();
       });
     });

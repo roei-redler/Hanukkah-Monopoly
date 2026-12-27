@@ -42,5 +42,20 @@ const dev = (i) => 'regression-device-' + i;
   assert(g.timers.move.left <= 6000, 'a long swap does not freeze the game');
   g.clearAll(); await sleep(10);
   console.log('PASS: free pass + slow text, long moves are capped');
+
+  // קפיצה 5 קדימה מהפתעה: המשבצת שנוחתים עליה מופעלת
+  const fire = (n) => { const x = g.timers[n]; clearTimeout(x.h); delete g.timers[n]; x.fn(); };
+  const jump = (type, item) => {
+    g.clearAll(); g.turn = 0; const q = g.current; q.pos = 10; q.collected = []; q.elements = 0;
+    g.board.types[10] = 'surprise'; g.board.types[15] = type; delete g.board.items[15]; if (item) g.board.items[15] = item;
+    g.phase = 'moving'; g.landed(); g.surprise(q.id, 2); fire('effect');
+    assert.strictEqual(q.pos, 15); fire('move'); return q;
+  };
+  jump('trap'); assert.strictEqual(g.phase, 'roulette', 'a trap runs after the +5 jump');
+  jump('surprise'); assert.strictEqual(g.phase, 'choose', 'a surprise runs after the +5 jump');
+  jump('normal', 'candle'); assert(g.phase === 'effect' && g.effect.type === 'collect', 'an element is collected after the +5 jump');
+  const q0 = jump('normal'); assert(g.phase === 'rolling' && g.current !== q0, 'a plain tile ends the turn');
+  g.clearAll();
+  console.log('PASS: landing after the +5 jump activates the tile');
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
