@@ -41,6 +41,9 @@ for (const [theme, Q] of Object.entries(ALL)) {
   const longest = T.filter(([, o]) => o[0].length > Math.max(...o.slice(1).map((x) => x.length))).length;
   console.log(`[trivia] התשובה הנכונה היא הארוכה ביותר ב-${Math.round(longest / T.length * 100)}% מהשאלות`);
   if (T.length < 300 || Object.keys(by).length !== 11 || Object.values(by).some((n) => n < 25) || Object.keys(lv).length !== 5) { console.error('[trivia] כשל   המאגר קטן או לא מאוזן'); totalFails++; }
+  const SRC = require('../docs/trivia-sources.json');
+  T.forEach(([t]) => { if (!SRC[t]) { console.error(`[trivia] כשל   אין מקור לשאלה: ${t}`); totalFails++; } });
+  Object.keys(SRC).forEach((t) => { if (!T.some((q) => q[0] === t)) { console.error(`[trivia] כשל   מקור לשאלה שלא קיימת: ${t}`); totalFails++; } });
   T.forEach(([t, o]) => { if (t.length > 95 || o.some((x) => x.length > 34)) console.log(`[trivia] אזהרה  ארוך למסך: ${t.length} "${t}"`); });
 }
 if (totalFails) process.exit(1);
