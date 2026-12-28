@@ -15,6 +15,8 @@ for (const [theme, Q] of Object.entries(ALL)) {
     if (new Set(opts.map(norm)).size !== opts.length) fails.push(`${id}: אפשרויות כפולות בתוך השאלה`);
     if (!text.trim().length) fails.push(`${id}: שאלה ריקה`);
   });
+  // שאלות בתבנית קבועה ("מהי בירת X", "עיר תאומה של X"): ניסוח דומה מותר כשהתשובה שונה
+  const TEMPLATE = new Set(['ערים תאומות', 'דגלים', 'מדינות', 'ידע כללי', 'סמלים']);
   for (let i = 0; i < Q.length; i++) {
     for (let j = i + 1; j < Q.length; j++) {
       const [ta, oa] = Q[i], [tb, ob] = Q[j];
@@ -23,7 +25,8 @@ for (const [theme, Q] of Object.entries(ALL)) {
       const s = jacc(tokens(ta), tokens(tb));
       const sameAnswer = norm(oa[0]) === norm(ob[0]);
       const sameOptions = [...oa].map(norm).sort().join('|') === [...ob].map(norm).sort().join('|');
-      if (s >= 0.6 || (sameOptions)) fails.push(`כפילות: ${a} ~ ${b} (דמיון ${s.toFixed(2)}${sameOptions ? ', אותן אפשרויות' : ''})`);
+      const template = Q[i][2] && Q[j][2] && TEMPLATE.has(Q[i][2].category) && TEMPLATE.has(Q[j][2].category) && !sameAnswer;
+      if ((s >= 0.6 && !template) || (sameOptions)) fails.push(`כפילות: ${a} ~ ${b} (דמיון ${s.toFixed(2)}${sameOptions ? ', אותן אפשרויות' : ''})`);
       else if (s >= 0.4 || (sameAnswer && s >= 0.25)) warns.push(`דומות: ${a} ~ ${b} (דמיון ${s.toFixed(2)}${sameAnswer ? ', אותה תשובה נכונה' : ''})`);
     }
   }
@@ -40,7 +43,7 @@ for (const [theme, Q] of Object.entries(ALL)) {
   console.log('[trivia] תחומים:', JSON.stringify(by), 'דרגות:', JSON.stringify(lv));
   const longest = T.filter(([, o]) => o[0].length > Math.max(...o.slice(1).map((x) => x.length))).length;
   console.log(`[trivia] התשובה הנכונה היא הארוכה ביותר ב-${Math.round(longest / T.length * 100)}% מהשאלות`);
-  if (T.length < 300 || Object.keys(by).length !== 11 || Object.values(by).some((n) => n < 25) || Object.keys(lv).length !== 5) { console.error('[trivia] כשל   המאגר קטן או לא מאוזן'); totalFails++; }
+  if (T.length < 300 || Object.keys(by).length !== 17 || Object.values(by).some((n) => n < 25) || Object.keys(lv).length !== 5) { console.error('[trivia] כשל   המאגר קטן או לא מאוזן'); totalFails++; }
   const SRC = require('../docs/trivia-sources.json');
   T.forEach(([t]) => { if (!SRC[t]) { console.error(`[trivia] כשל   אין מקור לשאלה: ${t}`); totalFails++; } });
   Object.keys(SRC).forEach((t) => { if (!T.some((q) => q[0] === t)) { console.error(`[trivia] כשל   מקור לשאלה שלא קיימת: ${t}`); totalFails++; } });
